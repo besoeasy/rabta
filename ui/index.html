@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="text-scale" content="scale">
+<title>Rabta</title>
+<meta name="description" content="A local-first relay for signed events and content-addressed blobs. Inspect what the node holds, what it syncs, and what it will evict next.">
+<meta name="application-name" content="Rabta">
+<meta name="theme-color" content="#08080c">
+<link rel="icon" type="image/svg+xml" href="/ui/favicon.svg">
+<meta name="color-scheme" content="dark">
+<meta property="og:title" content="Rabta">
+<meta property="og:description" content="A local-first relay for signed events and content-addressed blobs.">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="Rabta">
+<meta name="twitter:description" content="A local-first relay for signed events and content-addressed blobs.">
+<meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large">
+<meta name="author" content="Aman Singh Katal">
+<meta name="keywords" content="Rabta, self-hosted relay, signed events, encrypted blobs, local-first sync, peer sync, event store, AI agent memory">
+<meta property="og:site_name" content="Rabta">
+<meta property="og:locale" content="en_US">
+<link rel="alternate" type="application/json" href="/api/v1/openapi.json" title="Rabta OpenAPI">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebSite",
+      "name": "Rabta",
+      "url": "https://rabta.space",
+      "description": "A local-first relay for signed events and content-addressed blobs."
+    },
+    {
+      "@type": "SoftwareApplication",
+      "name": "Rabta",
+      "applicationCategory": "DeveloperApplication",
+      "operatingSystem": "Linux, macOS, Windows",
+      "description": "Self-hosted relay for signed events and client-encrypted blobs with peer sync.",
+      "url": "https://rabta.space",
+      "codeRepository": "https://github.com/besoeasy/rabta",
+      "license": "https://www.apache.org/licenses/LICENSE-2.0",
+      "isAccessibleForFree": true,
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+      "author": {
+        "@type": "Person",
+        "name": "Aman Singh Katal",
+        "url": "https://besoeasy.com"
+      },
+      "sameAs": ["https://github.com/besoeasy/rabta"]
+    }
+  ]
+}
+</script>
+<link rel="stylesheet" href="/ui/styles.css">
+</head>
+<body>
+<div class="sweep" aria-hidden="true"></div>
+
+<div id="app">
+<main class="page" id="top">
+  <div class="dots" aria-hidden="true"></div>
+  <div class="spot" id="spot" aria-hidden="true"></div>
+
+  <section class="hero" aria-label="Overview">
+    <div class="hero-meta rise" style="--d:.05s">
+      <span class="hero-online" :class="{ 'is-off': !online }"><i aria-hidden="true"></i><span v-text="onlineText"></span></span>
+      <span class="hero-top-right">
+        <span class="hero-uptime" v-if="online && uptimeValue"><span class="hero-uptime-k">uptime</span> <span class="hero-uptime-v" v-text="uptimeValue"></span></span>
+        <span class="hero-sep" v-if="online && uptimeValue" aria-hidden="true">/</span>
+        <span class="ver" id="version" v-text="versionText"></span>
+      </span>
+    </div>
+    <div class="hero-main">
+      <div class="hero-brand rise" style="--d:.12s">
+        <h1>RABTA</h1>
+        <p class="wordsub">Local-first relay &middot; One binary</p>
+      </div>
+      <div class="hero-copy">
+        <p class="sub rise" style="--d:.2s">Store. Sync. Verify.</p>
+        <p class="lede rise" style="--d:.24s"><strong>Signed events</strong>, <strong>encrypted blobs</strong> and <strong>peer sync</strong> in one binary. Clients and your private backend meet at one node instead of each other. Try it live, or take the code and host your own.</p>
+      </div>
+    </div>
+    <vitals-grid></vitals-grid>
+  </section>
+
+  <protocol-strip></protocol-strip>
+
+  <recent-events></recent-events>
+
+  <storage-panel></storage-panel>
+
+  <eviction-watch></eviction-watch>
+
+  <sync-battery></sync-battery>
+
+  <shared-canvas></shared-canvas>
+
+  <node-status></node-status>
+
+  <agent-prompt></agent-prompt>
+
+  <node-sigil></node-sigil>
+</main>
+</div>
+
+<script src="/ui/vendor/vue.global.prod.js"></script>
+<script src="/ui/vendor/tweetnacl.min.js"></script>
+<script type="module" src="/ui/app.js"></script>
+</body>
+</html>
