@@ -626,7 +626,6 @@
         </div>
         <div class="ev-foot">
           <span><b id="ev-next-label">&mdash;</b> reclaimable</span>
-          <span><b id="ev-count">&mdash;</b> candidates</span>
         </div>
       </div>
       <div id="candidate-empty"><div class="note">No eligible event candidates right now.</div></div>
@@ -904,7 +903,6 @@ encrypted blobs for files) before publishing.</span></pre>
       const totalBytes = c.reclaimable_bytes ?? 0;
       $('ev-next').textContent = totalBytes > 0 ? fmtBytes(totalBytes) : '—';
       $('ev-next-label').textContent = totalBytes > 0 ? fmtBytes(totalBytes) : '—';
-      $('ev-count').textContent = c.events != null ? fmtCount(c.events) : '—';
       const visibleState = $('ev-state-label');
       visibleState.classList.toggle('is-active', evicting);
       const evText = visibleState.querySelector('span');
