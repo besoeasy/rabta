@@ -146,6 +146,13 @@
   .con-err b.is-ok{color:var(--green)}
   .con-err span{font-family:var(--mono);opacity:.6;overflow-wrap:anywhere}
   .con-peer-summary{font-size:9.5px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:var(--blue);margin-top:10px}
+  .con-main.is-empty .con-wave,
+  .con-main.is-empty .con-err,
+  .con-main.is-empty .con-peer-summary{display:none}
+  .con-empty{display:flex;flex-direction:column;gap:5px;padding:14px 0 4px}
+  .con-empty b{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--ink)}
+  .con-empty span{font-size:11.5px;line-height:1.6;opacity:.65}
+  .con-empty code{font-family:var(--mono);font-size:10.5px;padding:1px 4px;border:1px solid var(--line2);background:rgba(0,0,0,.03)}
   .con-block .k{font-size:9.5px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;opacity:.55;margin-bottom:4px}
   .con-val{display:flex;align-items:baseline;gap:6px;font-size:22px;font-weight:600;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
   .con-val small{font-size:10.5px;font-weight:500;letter-spacing:0;color:var(--blue)}
@@ -458,9 +465,9 @@
       </div>
 
       <div class="con-body">
-        <div class="con-main" id="peers">
+        <div class="con-main is-empty" id="peers">
           <span class="con-stamp"><i aria-hidden="true"></i>healthy</span>
-          <div class="con-peer-head"><span>Connected peers</span><span class="meta" id="nodes-count">&mdash;</span></div>
+          <div class="con-peer-head"><span>Connected peers</span><span class="meta" id="nodes-count" hidden>&mdash;</span></div>
           <svg class="con-wave" id="con-wave" viewBox="0 0 480 56" preserveAspectRatio="none" aria-hidden="true">
             <line class="grid" x1="0" y1="28" x2="480" y2="28"/>
             <path class="line ln-ok" d="M0 28h160l8-16 10 32 8-16h50l8-3 6 3h220"/>
@@ -472,7 +479,10 @@
           <div id="nodes" hidden>
             <div class="node-list" id="node-list"></div>
           </div>
-          <div id="no-peers" class="note">No peers configured.</div>
+          <div id="no-peers" class="con-empty">
+            <b>No peers configured</b>
+            <span>Set <code>SYNC</code> to a peer URL to start replicating.</span>
+          </div>
           <div class="con-peer-summary" id="peer-summary">&mdash;</div>
         </div>
         <div class="con-side">
@@ -698,6 +708,8 @@ encrypted blobs for files) before publishing.</span></pre>
       ? lastPeers.filter((p) => configured.has(originOf(p.url)))
       : (syncConfigured ? lastPeers : []);
     const emptyPeers = $('no-peers');
+    const peersBox = $('peers');
+    const nodesCount = $('nodes-count');
     const erroredPeers = list.filter((p) => p.last_error_at != null && (p.last_success_at == null || p.last_error_at > p.last_success_at));
     const wave = $('con-wave');
     if (wave) wave.classList.toggle('is-bad', erroredPeers.length > 0);
@@ -717,9 +729,27 @@ encrypted blobs for files) before publishing.</span></pre>
         detail.textContent = '';
       }
     }
-    if (!list.length) { section.hidden = true; if (emptyPeers) emptyPeers.hidden = false; $('nodes-count').textContent = '0 nodes'; return; }
+    if (!list.length) {
+      section.hidden = true;
+      peersBox.classList.add('is-empty');
+      nodesCount.hidden = true;
+      if (emptyPeers) {
+        emptyPeers.hidden = false;
+        const title = emptyPeers.querySelector('b');
+        const hint = emptyPeers.querySelector('span');
+        if (title) title.textContent = syncConfigured ? 'No peer connected yet' : 'No peers configured';
+        if (hint) {
+          hint.innerHTML = syncConfigured
+            ? 'The configured peer has not synced yet. Check its URL and network.'
+            : 'Set <code>SYNC</code> to a peer URL to start replicating.';
+        }
+      }
+      return;
+    }
+    peersBox.classList.remove('is-empty');
+    nodesCount.hidden = false;
     section.hidden = false; if (emptyPeers) emptyPeers.hidden = true;
-    $('nodes-count').textContent = `${list.length} ${list.length === 1 ? 'node' : 'nodes'}`;
+    nodesCount.textContent = `${list.length} ${list.length === 1 ? 'node' : 'nodes'}`;
 
     const frag = document.createDocumentFragment();
     for (const p of list) {
