@@ -1,0 +1,308 @@
+# Rabta API
+
+Protocol v1 · HTTP + JSON · no authentication. Base URL `http://<host>:3232`. Public routes live under `/api/v1`; `GET /` is the HTML status page. `POST /sync/v1` is internal to peer replication — see [Peer sync](#peer-sync).
+
+Quick start: [README](README.md).
+
+## Conventions
+
+| Topic | Rule |
+| --- | --- |
+| Bodies | JSON, except raw blob uploads. |
+| Timestamps | Unix seconds, integers. |
+| IDs | 64 lowercase hex. Event id = SHA-256 of the canonical envelope; blob hash = SHA-256 of the raw body. |
+| Node id | 64 lowercase hex, sent as `X-Rabta-Node-Id` on every response. Identification only. |
+| Hex input | Case-insensitive; responses are lowercase. |
+| CORS | Permissive (`*`). |
+| Auth | None. `owner` identifies the author; it does not restrict reads or writes. |
+
+## Errors
+
+Every handled failure returns `{"error": "…", "code": "…"}`.
+
+| Code | Status | Meaning |
+| --- | --- | --- |
+| `bad_json` | 400 | Malformed JSON, bad body shape, bad cursor, or unknown query parameter. |
+| `bad_sig` | 401 | Missing/invalid `id`, `sig`, or `owner`; digest mismatch; signature failed. |
+| `bad_collection` | 400 | `collection` does not match `^[a-z0-9/_-]{1,32}$`. |
+| `bad_label` | 400 | Invalid label, or empty/duplicate label filter. |
+| `bad_blobs` | 400 | `blobs` missing or not 0–8 unique 64-hex hashes. |
+| `bad_owner` | 400 | `owner` is not `ed25519:<64 hex>`. |
+| `ttl_range` | 400 | Timestamp or TTL outside the allowed window. |
+| `too_large` | 413 | Event > 100,000 B, blob > 0.1% of `STORAGE`, or sync payload > 2 MB. |
+| `empty_body` | 400 | Empty blob upload. |
+| `blob_not_encrypted` | 400 | Body is not a `RABTA1` container. Nothing was stored. |
+| `bad_body` | 400 | Blob upload stream failed partway. |
+| `at_watermark` | 507 | Storage watermark reached, or unclaimed blob cap exceeded. |
+| `disk_full` | 507 | Free space below the safety floor. |
+| `busy` | 429 | Upload slots or temp-file budget exhausted. |
+| `battery_empty` | 429 | Battery below the floor for this write. `Retry-After` gives the wait. |
+| `timeout` | 408 | Upload body stalled between chunks. |
+| `not_found` | 404 | Unknown, expired, or malformed resource id. |
+| `internal` | 500 | Storage or filesystem failure. |
+
+## Event envelope
+
+| Field | Type | Rules |
+| --- | --- | --- |
+| `collection` | string | `^[a-z0-9/_-]{1,32}$` |
+| `created_at` | int | Unix seconds, not in the server's future. |
+| `expires_at` | int | Unix seconds, in the future, ≤ 400 days after `created_at`. |
+| `owner` | string | `ed25519:` + 64 hex. |
+| `labels` | string[] | ≤ 10, each `^[A-Za-z0-9:_\.\-\+\/]{1,128}$`; order preserved. |
+| `blobs` | string[] | ≤ 8 unique 64-hex hashes; `[]` for none; order preserved. |
+| `data` | object | Opaque JSON. |
+| `id` | string | 64 hex, must equal the digest. |
+| `sig` | string | 128 hex, Ed25519 over the 32-byte digest. |
+
+Unknown fields are ignored and not persisted. The stored envelope is the canonical object plus lowercase `id` and `sig`.
+
+### Canonical form and signature
+
+Digest input is exactly `{blobs, collection, created_at, data, expires_at, labels, owner}`:
+
+- keys sorted lexicographically, recursively;
+- compact separators `,` and `:`; UTF-8;
+- arrays keep their order;
+- `created_at` and `expires_at` are integers.
+
+```text
+digest = SHA-256(canonical_json(fields))     // 32 bytes
+id     = lowercase_hex(digest)               // 64 chars
+sig    = Ed25519_sign(owner_key, digest)     // 64 bytes
+```
+
+The signature is over the digest, not the JSON bytes. `owner` is lowercased before hashing. The node verifies: body cap → JSON shape → TTL window → digest → `id` → signature → insert.
+
+**Floating point warning:** `1.0` serializes as `1` in JavaScript but may serialize as `1.0` elsewhere, changing the digest. Use integers and strings in `data`.
+
+A complete signing example is in [Sign and publish](#sign-and-publish).
+
+## Routes
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/` | HTML status dashboard. |
+| `GET` | `/api/v1` | JSON route index. |
+| `GET` | `/api/v1/openapi.json` | OpenAPI 3.1 document (public routes only). |
+| `GET` | `/api/v1/health` | Liveness probe. |
+| `GET` | `/api/v1/node` | Identity, telemetry, storage, peers. |
+| `POST` | `/api/v1/events` | Publish a signed envelope. |
+| `GET` | `/api/v1/events` | List live events. |
+| `GET` | `/api/v1/events/count` | Count live events. |
+| `GET` | `/api/v1/events/{id}` | Fetch one event. |
+| `GET` | `/api/v1/events/{id}/size` | Envelope and attachment sizes. |
+| `PUT` | `/api/v1/blobs` | Upload an encrypted blob. |
+| `GET` | `/api/v1/blobs/{hash}` | Download a blob. |
+| `HEAD` | `/api/v1/blobs/{hash}` | Blob metadata. |
+
+### Events
+
+`POST /api/v1/events` — one envelope, ≤ 100,000 bytes. `201` stored, `200` duplicate (idempotent). Costs 1 battery unit; duplicates are free.
+
+`GET /api/v1/events` — list live, unexpired events.
+
+| Parameter | Meaning |
+| --- | --- |
+| `collection` | Exact match. |
+| `collection_glob` | `*` and `?` wildcard over `a-z 0-9 / _ -`, ≤ 64 chars; mutually exclusive with `collection`. |
+| `labels` | Comma-separated; all must be present. |
+| `owner` | `ed25519:<64 hex>`. |
+| `limit` | `1..100`, default `20`. |
+| `cursor` | Opaque cursor from `next_cursor`. |
+| `since` / `until` | Half-open `created_at` bounds. |
+| `expires_since` / `expires_until` | Half-open `expires_at` bounds. |
+
+```json
+{"count": 2, "events": [], "next_cursor": null}
+```
+
+Ordered `created_at DESC, id DESC`. `next_cursor` is `null` on the last page. The response carries `ETag: "v<version>-<qhash>-<min_exp>-<chash>"`; send `If-None-Match` to get `304` when nothing changed.
+
+`GET /api/v1/events/count` — same filters, fresh count: `{"count": 42}`.
+
+`GET /api/v1/events/{id}` — the stored canonical envelope. `ETag: "<id>"`; `If-None-Match` → `304`; unknown or expired → `404`.
+
+`GET /api/v1/events/{id}/size` — `{"id", "envelope_size", "total_size"}`, where `total_size` adds the live blobs named in `blobs`.
+
+### Blobs
+
+`PUT /api/v1/blobs` — one encrypted container, ≤ 0.1% of `STORAGE`:
+
+```text
+"RABTA1" | version=1 | salt(16) | ciphertext(min 25) | tag(16)     min 64 bytes
+```
+
+Anything else is `400 blob_not_encrypted`. `201` with `Location` for new bytes, `200` for a duplicate. Response: `{"hash", "size", "url", "expires_at"}`.
+
+`GET /api/v1/blobs/{hash}` — `application/octet-stream`, `ETag`, `Cache-Control: public, max-age=3600`, `Accept-Ranges: bytes`, `X-Content-Type-Options: nosniff`. One `Range` → `206`; `If-None-Match` → `304`.
+
+`HEAD /api/v1/blobs/{hash}` — same headers, no body.
+
+### Node and health
+
+`GET /api/v1/health` — `{"status":"ok","node_id":"…","live_events":6,"live_blobs":3}`.
+
+`GET /api/v1/node` — identity, `limits`, `storage`, `reaper`, `eviction`, `upload`, and `peers`. Read `storage` when a write is refused:
+
+| Field | Meaning |
+| --- | --- |
+| `store_bytes` | Effective budget (admission line). |
+| `target_bytes` | Eviction target: 95% of the budget. |
+| `used_bytes` | Live envelopes plus claimed blobs. |
+| `configured_bytes` | Budget before the free-disk clamp. |
+| `clamped_to_free` | Whether the boot clamp changed it. |
+| `free_bytes` | Free space on the data volume. |
+| `policy_event_bytes` / `policy_blob_bytes` | Bytes protected by `POLICY`. |
+
+`eviction.candidates.largest_event` is the next pressure victim; `reclaimable_bytes` excludes shared blobs, and `weight` is `reclaimable_bytes * ttl_hours`.
+
+## Storage and retention
+
+- `STORAGE` is the admission budget; the eviction target is 95%. Above 90% of free disk at boot, it is clamped.
+- Charged bytes: live envelopes plus blobs claimed by a live event.
+- An unclaimed blob expires 6 hours after upload. A claimed blob expires with the latest live event that references it. Reads and re-uploads never extend a deadline.
+- Unclaimed blobs are capped at 10% of the budget and 100 blobs; the coldest (least recently read) go first.
+- Under pressure, events go first, highest `reclaimable_bytes * ttl_hours` first, where `reclaimable_bytes` is the envelope plus blobs only that event claims. Then claimed blobs.
+- `POLICY`-matching events and their blobs are exempt from pressure eviction but still expire at `expires_at`.
+
+## Battery
+
+Writes cost battery. `STORAGE` bounds capacity and TTL bounds time; evicted data is never refunded. Prices are exposed under `limits.battery` in `/api/v1/node`.
+
+| Property | Value |
+| --- | --- |
+| Tank | 1,000,000 units |
+| Regeneration | `REGEN` per second (random 1000–4000 if unset), lazy, capped at the tank |
+| Event price | 1 unit |
+| Blob price | 100 units |
+| Push surcharge | ×10, further scaled by the sending peer's penalty |
+| Duplicates | Free |
+
+| Tier | When | Effect |
+| --- | --- | --- |
+| `readwrite` | battery ≥ 750,000 | Everything is admitted. |
+| `sync_disabled` | battery < 750,000 | Peer sync is refused in both directions; local writes and reads work. |
+| `read_only` | battery < 100 | Every write is refused with `429 battery_empty` + `Retry-After`. |
+
+Recovery waits until the battery climbs 1,000 units above a floor, so a node at the boundary does not flap.
+
+## Limits
+
+| Limit | Value |
+| --- | --- |
+| Event envelope | 100,000 bytes |
+| Event TTL | > 60 seconds and ≤ 400 days |
+| Labels per event | 10 |
+| Event list page | 1–100 (default 20) |
+| Single blob | 0.1% of effective `STORAGE` |
+| Unclaimed blobs | 10% of `STORAGE`, at most 100; coldest evicted first |
+| Concurrent blob uploads | 8 |
+| Upload stall timeout | 30 seconds between chunks |
+| Reaper interval | 300 seconds |
+| Policy rules | 16 |
+
+## Configuration
+
+Set variables in the environment or in `/data/config.env` as `KEY=VALUE` lines; the environment wins. Invalid values refuse to boot.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `PORT` | `3232` | HTTP port. |
+| `DATA` | `/data` | Database and blob directory. |
+| `STORAGE` | `20GB` | Byte budget for events plus claimed blobs. |
+| `POLICY` | empty | JSON rules exempt from pressure eviction (grammar below). |
+| `SYNC` | empty | Comma-separated base URLs of up to 4 peer nodes. |
+| `REGEN` | random `1000`–`4000` | Battery units regenerated per second. |
+| `BITCOIN` | empty | Optional donation address, display-only. |
+| `RUST_LOG` | `info` | Log filter. |
+
+`POLICY` shape (at most 16 rules, 32 values per field, 256 bytes per pattern):
+
+```json
+{"rules": [
+  {"owner": ["ed25519:..."], "collection": ["notes"], "labels": ["keep"]},
+  {"collection": ["archive/*"]}
+]}
+```
+
+Fields are optional; omitted or `*` matches anything. Within a rule, fields are AND'ed and values OR'ed; rules are OR'ed. `*` matches any characters; matching is case-sensitive.
+
+## Sign and publish
+
+```js
+import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+
+function canonical(value) {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value).sort()
+      .map((k) => `${JSON.stringify(k)}:${canonical(value[k])}`)
+      .join(',')}}`;
+  }
+  return JSON.stringify(value);
+}
+
+const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+const owner = `ed25519:${publicKey.export({ format: 'der', type: 'spki' }).subarray(-32).toString('hex')}`;
+const now = Math.floor(Date.now() / 1000);
+
+const fields = {
+  blobs: [],
+  collection: 'chat/room-42',
+  created_at: now,
+  expires_at: now + 24 * 60 * 60,
+  owner,
+  labels: ['team'],
+  data: { ciphertext: '<client-encrypted payload>' },
+};
+
+const digest = createHash('sha256').update(canonical(fields)).digest();
+const envelope = { ...fields, id: digest.toString('hex'), sig: sign(null, digest, privateKey).toString('hex') };
+
+const response = await fetch('http://localhost:3232/api/v1/events', {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify(envelope),
+});
+console.log(await response.json());
+```
+
+## Encrypted blobs
+
+The relay only validates container shape; any AEAD works. Reference scheme: AES-256-GCM with key and nonce derived from one per-blob secret via HKDF-SHA256 (`info = "rabta/blob/v1"`, 44 bytes → key 32 + nonce 12). Send the secret to recipients out-of-band.
+
+```python
+import os, json, urllib.request
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+from cryptography.hazmat.primitives import hashes
+
+BASE = "http://localhost:3232"
+
+def blob_key_material(secret: bytes, salt: bytes):
+    km = HKDF(algorithm=hashes.SHA256(), length=44, salt=salt,
+              info=b"rabta/blob/v1").derive(secret)
+    return km[:32], km[32:]
+
+def seal(plaintext: bytes, secret: bytes) -> bytes:
+    salt = os.urandom(16)
+    key, nonce = blob_key_material(secret, salt)
+    return b"RABTA1" + bytes([1]) + salt + AESGCM(key).encrypt(nonce, plaintext, None)
+
+secret = os.urandom(32)
+container = seal(b"an image or video, encrypted before upload", secret)
+
+req = urllib.request.Request(f"{BASE}/api/v1/blobs", data=container,
+                             method="PUT", headers={"content-type": "application/octet-stream"})
+blob = json.load(urllib.request.urlopen(req))
+print(blob)  # {"hash": "...", "url": "/api/v1/blobs/..."}
+```
+
+## Peer sync
+
+`POST /sync/v1` is internal node-to-node replication between Rabta nodes, authenticated with Ed25519 node signatures. It lives outside `/api/v1` and is absent from the public OpenAPI document; clients and agents should use events and blobs. It is not a general-purpose sync, backup, or tunnel API.
+
+---
+
+If a wire detail here disagrees with the code, `src/api/` is authoritative.
