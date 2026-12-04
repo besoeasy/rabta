@@ -209,9 +209,9 @@
   .color-picker code{font-size:10.5px;letter-spacing:.02em;color:var(--ink)}
   .board-count{font-family:var(--mono);font-size:9px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--blue);font-variant-numeric:tabular-nums;margin-left:auto}
 
-  .board{position:relative;display:grid;grid-template-columns:repeat(50,minmax(0,1fr));grid-template-rows:repeat(25,minmax(0,1fr));aspect-ratio:2/1;width:100%;
+  .board{position:relative;display:grid;grid-template-columns:repeat(100,minmax(0,1fr));grid-template-rows:repeat(50,minmax(0,1fr));aspect-ratio:2/1;width:100%;
     border:1px solid var(--line);border-radius:var(--r);overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;background:rgba(255,255,255,.02)}
-  .board.is-stacked{grid-template-columns:repeat(25,minmax(0,1fr));grid-template-rows:repeat(50,minmax(0,1fr));aspect-ratio:1/2}
+  .board.is-stacked{grid-template-columns:repeat(50,minmax(0,1fr));grid-template-rows:repeat(100,minmax(0,1fr));aspect-ratio:1/2}
   .grid-cell{display:block;min-width:0;min-height:0;padding:0;background:rgba(255,255,255,.025);cursor:pointer;touch-action:none;
     user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;
     box-shadow:inset -1px -1px 0 rgba(255,255,255,.04);transition:background-color .12s ease,transform .12s ease}
@@ -683,7 +683,7 @@ encrypted blobs for files) before publishing.</span></pre>
   <div class="grid-sep" aria-hidden="true"><span>Playground</span></div>
 
   <section class="sec grid-section" id="grid" aria-label="Shared grid">
-    <div class="sec-head"><h2>Shared grid</h2><span class="meta"><b id="grid-count">0/1250 &middot; 0</b></span></div>
+    <div class="sec-head"><h2>Shared grid</h2><span class="meta"><b id="grid-count">0/5000 &middot; 0</b></span></div>
     <div class="board-tools">
       <div class="color-presets" id="grid-presets" role="group" aria-label="Preset paint colors"></div>
       <label class="color-picker" for="grid-color">
@@ -691,8 +691,8 @@ encrypted blobs for files) before publishing.</span></pre>
         <code id="grid-color-value">#C7F36B</code>
       </label>
     </div>
-    <div class="board" id="color-grid" role="group" aria-label="Shared 50 column by 25 row color grid"></div>
-    <div class="board-meta"><span id="board-shape">shared 50&times;25 board</span><span>colors last up to 1 day</span></div>
+    <div class="board" id="color-grid" role="group" aria-label="Shared 100 column by 50 row color grid"></div>
+    <div class="board-meta"><span id="board-shape">shared 100&times;50 board</span><span>colors last up to 1 day</span></div>
     <p class="game-hint" id="grid-hint">Pick a color, then tap, click, or drag across tiles.</p>
     <p class="grid-back"><a href="#top">↑ Back to top</a></p>
   </section>
@@ -1085,8 +1085,8 @@ encrypted blobs for files) before publishing.</span></pre>
     if (!grid || !colorInput || !colorValue || !colorPresets || !countEl || !hint) return;
 
     const COLLECTION = 'shared/color-grid';
-    const WIDTH = 50;
-    const HEIGHT = 25;
+    const WIDTH = 100;
+    const HEIGHT = 50;
     const CELL_COUNT = WIDTH * HEIGHT;
     const COLORS = ['#c7f36b', '#79d4c5', '#62d8f2', '#8cb4ff', '#b39bff', '#f28bd2', '#ff8a80', '#ffb86b', '#f5d76e', '#d5dae2'];
     const TTL = 86400;
@@ -1095,6 +1095,7 @@ encrypted blobs for files) before publishing.</span></pre>
     const cells = new Map();
     const seen = new Map();
     const pageEtags = new Map();
+    let rendered = new Map();
     const outbox = [];
     let posting = false;
     let pollTimer = null;
@@ -1266,26 +1267,35 @@ encrypted blobs for files) before publishing.</span></pre>
 
     const render = () => {
       pruneExpired();
-      let painters = new Set();
-      for (let index = 0; index < CELL_COUNT; index++) {
-        const x = index % WIDTH;
-        const y = Math.floor(index / WIDTH);
-        const item = cells.get(index);
-        const button = grid.children[index];
+      const painters = new Set();
+      const buttons = grid.children;
+      for (const [index, item] of cells) {
+        const button = buttons[index];
         if (!button) continue;
-        button.classList.toggle('painted', !!item);
-        button.classList.toggle('just-painted', !!item && item.id === latestPaintId);
-        if (item) {
+        painters.add(item.owner);
+        const prev = rendered.get(index);
+        if (!prev || prev.id !== item.id || prev.color !== item.color) {
+          const x = index % WIDTH;
+          const y = Math.floor(index / WIDTH);
+          button.classList.add('painted');
           button.style.setProperty('--paint', item.color);
           button.setAttribute('aria-label', `Row ${y + 1}, column ${x + 1}, color ${item.color}`);
           button.title = `Row ${y + 1}, column ${x + 1} · ${item.color} · painted by ${item.owner.slice(0, 14)}…`;
-          painters.add(item.owner);
-        } else {
-          button.style.removeProperty('--paint');
-          button.setAttribute('aria-label', `Row ${y + 1}, column ${x + 1}, unpainted`);
-          button.title = `Row ${y + 1}, column ${x + 1} · unpainted`;
         }
+        button.classList.toggle('just-painted', item.id === latestPaintId);
       }
+      for (const index of rendered.keys()) {
+        if (cells.has(index)) continue;
+        const button = buttons[index];
+        if (!button) continue;
+        const x = index % WIDTH;
+        const y = Math.floor(index / WIDTH);
+        button.classList.remove('painted', 'just-painted');
+        button.style.removeProperty('--paint');
+        button.setAttribute('aria-label', `Row ${y + 1}, column ${x + 1}, unpainted`);
+        button.title = `Row ${y + 1}, column ${x + 1} · unpainted`;
+      }
+      rendered = new Map(cells);
       countEl.textContent = `${cells.size}/${CELL_COUNT} · ${painters.size}`;
       colorValue.textContent = selectedColor.toUpperCase();
       for (const button of presetButtons) button.setAttribute('aria-pressed', String(button.dataset.color === selectedColor));
@@ -1302,18 +1312,23 @@ encrypted blobs for files) before publishing.</span></pre>
       button.className = 'grid-cell';
       button.dataset.cell = String(index);
       button.tabIndex = index === 0 ? 0 : -1;
+      const x = index % WIDTH;
+      const y = Math.floor(index / WIDTH);
+      button.setAttribute('aria-label', `Row ${y + 1}, column ${x + 1}, unpainted`);
+      button.title = `Row ${y + 1}, column ${x + 1} · unpainted`;
       grid.appendChild(button);
     }
 
-    /* Mobile layout: same data, shown as two 25×25 halves stacked. */
+    /* Mobile layout: the board is split into two halves and stacked. */
     const boardShapeEl = document.getElementById('board-shape');
     const stackQuery = window.matchMedia ? window.matchMedia('(max-width: 560px)') : null;
+    const HALF = WIDTH / 2;
     const applyStackedLayout = () => {
       const stacked = !!(stackQuery && stackQuery.matches);
       grid.classList.toggle('is-stacked', stacked);
       grid.setAttribute('aria-label', stacked
-        ? 'Shared 50 column by 25 row color grid, shown stacked as 25 columns by 50 rows on mobile'
-        : 'Shared 50 column by 25 row color grid');
+        ? `Shared ${WIDTH} column by ${HEIGHT} row color grid, shown stacked as ${HALF} columns by ${WIDTH} rows on mobile`
+        : `Shared ${WIDTH} column by ${HEIGHT} row color grid`);
       for (let index = 0; index < grid.children.length; index++) {
         const button = grid.children[index];
         if (!stacked) {
@@ -1322,9 +1337,9 @@ encrypted blobs for files) before publishing.</span></pre>
         }
         const x = index % WIDTH;
         const y = Math.floor(index / WIDTH);
-        button.style.order = x < 25 ? String(y * 25 + x) : String(625 + y * 25 + (x - 25));
+        button.style.order = x < HALF ? String(y * HALF + x) : String(HALF * HEIGHT + y * HALF + (x - HALF));
       }
-      if (boardShapeEl) boardShapeEl.textContent = stacked ? 'shared 50×25 · stacked 25×50 on mobile' : 'shared 50×25 board';
+      if (boardShapeEl) boardShapeEl.textContent = stacked ? `shared ${WIDTH}×${HEIGHT} · stacked ${HALF}×${WIDTH} on mobile` : `shared ${WIDTH}×${HEIGHT} board`;
     };
     applyStackedLayout();
     if (stackQuery && stackQuery.addEventListener) stackQuery.addEventListener('change', applyStackedLayout);
