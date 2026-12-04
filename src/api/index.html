@@ -74,12 +74,15 @@
   .pill i::after{content:"";position:absolute;inset:-3px;border:1px solid var(--green);animation:halo 2.6s ease-out infinite}
   @keyframes halo{0%{transform:scale(.5);opacity:1}70%,100%{transform:scale(2.2);opacity:0}}
   .ver{font-variant-numeric:tabular-nums;color:var(--blue);font-size:12px;font-weight:500}
+  .hero-sep{opacity:.35;font-size:12px}
+  .hero-kicker{font-size:10.5px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;opacity:.55}
   h1{font-size:clamp(44px,8vw,84px);line-height:.94;letter-spacing:-.055em;font-weight:600;text-wrap:balance;margin:0 auto;max-width:15ch}
   h1 em{font-style:normal;color:var(--blue)}
   .sub{margin:0 auto;max-width:52ch;font-size:17px;line-height:1.55;letter-spacing:-.012em;text-wrap:pretty}
-  .cta{display:flex;gap:12px;justify-content:center;margin-top:0;flex-wrap:wrap}
-  .hero-grid-link{display:inline-block;margin-top:14px;font-size:11px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:var(--blue)}
-  .hero-grid-link:hover{text-decoration:underline;text-underline-offset:4px}
+  .lede{margin:0 auto;max-width:56ch;font-size:14px;line-height:1.6;letter-spacing:-.005em;opacity:.62;text-wrap:pretty}
+  .cta{display:flex;gap:12px;justify-content:center;align-items:center;margin-top:0;flex-wrap:wrap}
+  .hero-api-link{font-size:10.5px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:var(--blue);padding:0 2px}
+  .hero-api-link:hover{text-decoration:underline;text-underline-offset:4px}
   .btn{font:500 14px/1 var(--sans);letter-spacing:-.01em;padding:14px 22px;border:1px solid var(--ink);cursor:pointer;display:inline-flex;align-items:center;gap:8px;transition:background .18s,color .18s,border-color .18s}
   .btn.primary{background:var(--ink);color:var(--paper)}
   .btn.primary:hover{background:var(--blue);border-color:var(--blue);color:var(--paper)}
@@ -430,16 +433,19 @@
     <div class="hero-meta rise" style="--d:.05s">
       <span class="hero-state">
         <span class="ver" id="version">v&hellip;</span>
+        <span class="hero-sep" aria-hidden="true">&middot;</span>
+        <span class="hero-kicker">self-hosted relay</span>
       </span>
     </div>
     <div class="hero-main">
       <h1 class="rise" style="--d:.12s">RABTA</h1>
       <p class="sub rise" style="--d:.2s">Store. Sync. Verify.</p>
+      <p class="lede rise" style="--d:.24s">Signed events, encrypted blobs and peer sync in one binary. Try it live, or take the code and host your own.</p>
       <div class="cta rise" style="--d:.28s">
-        <a class="btn primary" href="#agent">Set up an agent</a>
+        <a class="btn primary" href="#grid">Open the playground</a>
         <a class="btn ghost" href="https://github.com/besoeasy/rabta" target="_blank" rel="noopener noreferrer">GitHub &rarr;</a>
+        <a class="hero-api-link" href="/api/v1">API reference</a>
       </div>
-      <a class="hero-grid-link rise" style="--d:.34s" href="#grid">Try the shared grid ↓</a>
     </div>
     <div class="hero-foot rise" style="--d:.36s">
       <svg class="trace" id="hero-trace" viewBox="0 0 400 2" preserveAspectRatio="none" aria-label="Node identity fingerprint" role="img">
