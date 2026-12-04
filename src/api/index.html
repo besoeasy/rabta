@@ -435,8 +435,7 @@
     .node .pc{grid-column:3;grid-row:1}
     .node .meter{grid-column:2 / -1;grid-row:2}
     .event-table{min-width:0}
-    .event-table th:nth-child(4),.event-table td:nth-child(4),
-    .event-table th:nth-child(5),.event-table td:nth-child(5){display:none}
+    .event-table th:nth-child(4),.event-table td:nth-child(4){display:none}
   }
   @media (max-width:640px){
     .con-main,.con-side{padding:16px}
@@ -591,8 +590,8 @@
     <div class="sec-head"><h2>Recent events</h2><span class="meta" id="recent-count">&mdash;</span></div>
     <div class="table-wrap" tabindex="0" role="region" aria-label="Recent events table">
       <table class="event-table">
-        <thead><tr><th scope="col">Age</th><th scope="col">Event</th><th scope="col">Collection</th><th scope="col">Owner</th><th scope="col">Blobs</th><th scope="col">Size</th></tr></thead>
-        <tbody id="recent-events"><tr><td class="events-empty" colspan="6">Loading recent events&hellip;</td></tr></tbody>
+        <thead><tr><th scope="col">Age</th><th scope="col">Event</th><th scope="col">Collection</th><th scope="col">Blobs</th><th scope="col">Size</th></tr></thead>
+        <tbody id="recent-events"><tr><td class="events-empty" colspan="5">Loading recent events&hellip;</td></tr></tbody>
       </table>
     </div>
   </section>
@@ -1604,10 +1603,6 @@ encrypted blobs for files) before publishing.</span></pre>
       if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`;
       return `${Math.floor(seconds / 86400)}d ago`;
     };
-    const shortOwner = (owner) => {
-      if (typeof owner !== 'string') return '—';
-      return owner.length > 23 ? `${owner.slice(0, 13)}…${owner.slice(-5)}` : owner;
-    };
     const fmtBytes = (b) => {
       if (b == null || !isFinite(b)) return '—';
       const u = ['B', 'KB', 'MB', 'GB'];
@@ -1633,7 +1628,7 @@ encrypted blobs for files) before publishing.</span></pre>
           const row = document.createElement('tr');
           const cell = document.createElement('td');
           cell.className = 'events-empty';
-          cell.colSpan = 6;
+          cell.colSpan = 5;
           cell.textContent = 'No live events yet.';
           row.appendChild(cell);
           body.replaceChildren(row);
@@ -1660,10 +1655,6 @@ encrypted blobs for files) before publishing.</span></pre>
           collection.dataset.label = 'Collection';
           collection.textContent = event.collection || '—';
           collection.title = event.collection || '';
-          const owner = document.createElement('td');
-          owner.dataset.label = 'Owner';
-          owner.textContent = shortOwner(event.owner);
-          owner.title = event.owner || '';
           const blobs = document.createElement('td');
           blobs.dataset.label = 'Blobs';
           blobs.textContent = Array.isArray(event.blobs) ? String(event.blobs.length) : '0';
@@ -1671,7 +1662,7 @@ encrypted blobs for files) before publishing.</span></pre>
           size.className = 'dim';
           size.dataset.label = 'Size';
           size.textContent = fmtBytes(eventSize(event));
-          row.append(created, id, collection, owner, blobs, size);
+          row.append(created, id, collection, blobs, size);
           fragment.appendChild(row);
         }
         body.replaceChildren(fragment);
@@ -1680,7 +1671,7 @@ encrypted blobs for files) before publishing.</span></pre>
           const row = document.createElement('tr');
           const cell = document.createElement('td');
           cell.className = 'events-empty';
-          cell.colSpan = 6;
+          cell.colSpan = 5;
           cell.style.color = 'var(--amber)';
           cell.textContent = 'Recent events are temporarily unavailable.';
           row.appendChild(cell);
