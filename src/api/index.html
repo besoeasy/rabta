@@ -263,8 +263,18 @@
   #agent .agent-support code{color:#6d28d9}
   #agent .agent-links a{color:#111}
   #agent .agent-links a:hover{color:#000;text-decoration:underline}
-  #events-section{animation-delay:.08s}
-  #storage{animation-delay:.14s}
+  #events-section{width:100vw;margin-left:calc(50% - 50vw);margin-right:calc(50% - 50vw);padding:32px max(28px, calc(50vw - 560px + 28px));background:#fff;color:#111}
+  #events-section .sec-head h2::before{background:#111;box-shadow:none}
+  #events-section .sec-head .meta{color:#555}
+  #events-section .event-table th{color:#555;border-bottom-color:rgba(0,0,0,.15)}
+  #events-section .event-table td{border-bottom-color:rgba(0,0,0,.08)}
+  #events-section .event-table tbody tr:hover{background:rgba(0,0,0,.04)}
+  #events-section .event-table a{color:#1d4ed8}
+  #events-section .event-table a:hover{color:#000}
+  #events-section .dim{color:#555}
+  #events-section .events-empty{color:#555}
+  #storage{animation-delay:.08s}
+  #events-section{animation-delay:.38s}
   .bottom .sec{animation-delay:.2s}
   #agent{animation-delay:.26s}
   .grid-section{animation-delay:.32s}
@@ -560,15 +570,7 @@
     </div>
   </div>
 
-  <section class="sec" id="events-section" aria-label="Recent events">
-    <div class="sec-head"><h2>Recent events</h2><span class="meta" id="recent-count">&mdash;</span></div>
-    <div class="table-wrap" tabindex="0" role="region" aria-label="Recent events table">
-      <table class="event-table">
-        <thead><tr><th scope="col">Age</th><th scope="col">Event</th><th scope="col">Collection</th><th scope="col">Blobs</th><th scope="col">Size</th></tr></thead>
-        <tbody id="recent-events"><tr><td class="events-empty" colspan="5">Loading recent events&hellip;</td></tr></tbody>
-      </table>
-    </div>
-  </section>
+
 
   <section class="sec storage-section" id="storage" aria-label="Storage">
     <div class="sec-head"><h2>Storage</h2><span class="meta" id="storage-pct">&mdash;</span></div>
@@ -695,6 +697,16 @@ encrypted blobs for files) before publishing.</span></pre>
     <div class="board-meta"><span id="board-shape">shared 100&times;50 board</span><span>colors last up to 1 day</span></div>
     <p class="game-hint" id="grid-hint">Pick a color, then tap, click, or drag across tiles.</p>
     <p class="grid-back"><a href="#top">↑ Back to top</a></p>
+  </section>
+
+  <section class="sec" id="events-section" aria-label="Recent events">
+    <div class="sec-head"><h2>Recent events</h2><span class="meta" id="recent-count">&mdash;</span></div>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="Recent events table">
+      <table class="event-table">
+        <thead><tr><th scope="col">Age</th><th scope="col">Event</th><th scope="col">Collection</th><th scope="col">Blobs</th><th scope="col">Size</th></tr></thead>
+        <tbody id="recent-events"><tr><td class="events-empty" colspan="5">Loading recent events&hellip;</td></tr></tbody>
+      </table>
+    </div>
   </section>
 </main>
 
