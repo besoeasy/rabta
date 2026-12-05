@@ -99,11 +99,13 @@
   .sub{margin:0 auto;max-width:52ch;font-size:1.0625rem;line-height:1.55;letter-spacing:-.012em;text-wrap:pretty;color:var(--ink)}
   .lede{margin:0 auto;max-width:56ch;font-size:0.875rem;line-height:1.65;letter-spacing:-.005em;color:var(--muted);text-wrap:pretty}
   .cta{display:flex;gap:10px;justify-content:center;align-items:center;margin-top:4px;flex-wrap:wrap}
-  .btn{font:500 0.84375rem/1 var(--sans);letter-spacing:-.01em;padding:13px 22px;border-radius:var(--r-pill);border:1px solid var(--line);cursor:pointer;display:inline-flex;align-items:center;gap:8px;background:var(--card);backdrop-filter:blur(10px);transition:background .2s,color .2s,border-color .2s,transform .2s,box-shadow .2s}
-  .btn.primary{background:var(--accent);color:#0a0a0a;border-color:transparent;box-shadow:0 0 0 1px rgba(212,255,122,.25),0 16px 44px -16px rgba(212,255,122,.55)}
-  .btn.primary:hover{background:#e2ff9e;color:#0a0a0a;transform:translateY(-1px);box-shadow:0 0 0 1px rgba(212,255,122,.4),0 22px 54px -16px rgba(212,255,122,.7)}
-  .btn.ghost{background:var(--card);color:var(--ink)}
-  .btn.ghost:hover{background:var(--card-hi);color:var(--ink);transform:translateY(-1px)}
+  .cta-split{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:var(--r-pill);background:var(--card);overflow:hidden;backdrop-filter:blur(10px)}
+  .cta-split a{display:inline-flex;align-items:center;gap:8px;font-size:0.875rem;text-decoration:none}
+  .cta-split .go{padding:13px 20px;background:var(--accent);color:#0a0a0a;font-weight:600;transition:background .2s}
+  .cta-split .go:hover{background:#e2ff9e}
+  .cta-split .src{padding:13px 17px;color:var(--ink);transition:background .2s}
+  .cta-split .src:hover{background:rgba(255,255,255,.06)}
+  .cta-split svg{width:1.05em;height:1.05em;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
 
   .idrow{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:8px 18px;padding:14px 16px;margin-top:10px;border:1px solid var(--line);border-radius:var(--r);background:var(--card);backdrop-filter:blur(12px);text-align:left}
   .idrow .k{font-size:0.5625rem;font-weight:700;letter-spacing:.18em;text-transform:uppercase;color:var(--muted)}
@@ -504,8 +506,16 @@
       <p class="sub rise" style="--d:.2s">Store. Sync. Verify.</p>
       <p class="lede rise" style="--d:.24s">Signed events, encrypted blobs and peer sync in one binary. Try it live, or take the code and host your own.</p>
       <div class="cta rise" style="--d:.28s">
-        <a class="btn primary" href="#grid">Open the playground</a>
-        <a class="btn ghost" href="https://github.com/besoeasy/rabta" target="_blank" rel="noopener noreferrer">GitHub &rarr;</a>
+        <div class="cta-split">
+          <a class="go" href="#grid">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l4-1 11-11-3-3L5 16l-1 4z"/></svg>
+            Playground
+          </a>
+          <a class="src" href="https://github.com/besoeasy/rabta" target="_blank" rel="noopener noreferrer" aria-label="Rabta source on GitHub">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="8" r="2.5"/><path d="M6 8.5v7M18 10.5c0 3.5-3 4.5-9 5"/></svg>
+            Source
+          </a>
+        </div>
       </div>
     </div>
     <div class="hero-foot rise" style="--d:.36s">
