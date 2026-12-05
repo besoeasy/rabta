@@ -138,6 +138,11 @@
   .vital + .vital::after{left:26px}
   .vital:nth-child(2n)::after{animation-delay:1.2s;background:linear-gradient(90deg,transparent,var(--blue),transparent)}
   .vital:nth-child(3n)::after{animation-delay:2.1s}
+  .sysrow{display:flex;align-items:center;gap:10px 22px;flex-wrap:wrap;margin:6px 0 4px;font-family:var(--mono);font-size:9.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+  .sysrow span{display:inline-flex;align-items:baseline;gap:7px}
+  .sysrow b{font-weight:600;color:var(--ink);letter-spacing:.04em;text-transform:none;font-variant-numeric:tabular-nums}
+  .sysrow .dot{width:5px;height:5px;border-radius:50%;background:var(--green);display:inline-block;box-shadow:0 0 8px rgba(74,222,128,.6);animation:ev-blink 2.6s ease-in-out infinite}
+  .sysrow .sep{width:1px;height:10px;background:var(--line);display:inline-block}
   @keyframes vitalSweep{0%,100%{transform:translateX(-60%);opacity:0}45%{opacity:.5}55%{opacity:.5}100%{transform:translateX(60%);opacity:0}}
 
   /* ---------- console ---------- */
@@ -146,6 +151,18 @@
     background:none}
   .console{position:relative;border:0;border-radius:0;background:none;backdrop-filter:none;box-shadow:none;overflow:visible;transition:none}
   .console:hover{border-color:transparent;box-shadow:none;transform:none}
+  .status-grid{display:grid;grid-template-columns:1.2fr .9fr .9fr;gap:0}
+  .status-block{padding:6px 26px 4px 0;min-width:0}
+  .status-block + .status-block{border-left:1px solid var(--line);padding-left:26px}
+  .status-block .k{display:flex;align-items:center;gap:8px;font-family:var(--mono);font-size:9px;font-weight:600;letter-spacing:.16em;text-transform:uppercase;color:var(--muted);margin-bottom:10px}
+  .status-block .count{color:var(--blue);letter-spacing:.06em}
+  .peer-state{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+  .peer-state b{font-size:13px;font-weight:600;letter-spacing:-.01em;color:var(--ink)}
+  .peer-state .muted{font-family:var(--mono);font-size:10px;color:var(--muted);overflow-wrap:anywhere}
+  .status-row{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid var(--line2);font-family:var(--mono);font-size:9.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+  .status-row:last-child{border-bottom:0}
+  .status-row b{font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums;letter-spacing:.02em;text-transform:none;font-size:11.5px}
+  .status-note{font-family:var(--mono);font-size:9px;letter-spacing:.1em;text-transform:uppercase;color:var(--blue);margin-top:10px}
   .cbar{display:flex;align-items:center;gap:10px;height:44px;padding:0 16px;border-bottom:1px solid var(--line)}
   .lights{display:flex;gap:5px;flex:none}
   .lights i{width:8px;height:8px;border-radius:50%;border:0;display:block}
@@ -262,6 +279,8 @@
   .sec-head h2{display:inline-flex;align-items:center;gap:9px;font-size:14px;font-weight:600;letter-spacing:.02em}
   .sec-head h2::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--accent);box-shadow:0 0 10px rgba(212,255,122,.6);flex:none}
   .sec-head .meta{font-family:var(--mono);font-size:10px;font-weight:500;color:var(--muted);font-variant-numeric:tabular-nums;letter-spacing:.04em}
+  .sec-head .live-tag{display:inline-flex;align-items:center;gap:6px;font-size:9px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:var(--green)}
+  .sec-head .live-tag::before{content:"";width:5px;height:5px;border-radius:50%;background:var(--green);animation:ev-blink 2s ease-in-out infinite}
   .grid-section{padding:26px 0 0;background:none;border:0;box-shadow:none;backdrop-filter:none}
   .grid-section .sec-head{margin-bottom:14px}
   .grid-section .board-tools{margin-bottom:14px}
@@ -425,6 +444,9 @@
     .con-main{border-right:0;border-bottom:1px solid var(--line)}
     .bottom{grid-template-columns:1fr;gap:20px}
     .vitals{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .status-grid{grid-template-columns:1fr}
+    .status-block{padding:10px 0}
+    .status-block + .status-block{border-left:0;border-top:1px solid var(--line);padding-left:0}
   }
   @media (max-width:820px){
     .page{padding:0 16px 48px}
@@ -659,50 +681,46 @@ encrypted blobs for files) before publishing.</span></pre>
     </div>
   </section>
 
+  <div class="sysrow" role="group" aria-label="System">
+    <span><i class="dot" aria-hidden="true"></i>node <b id="sys-version">v&hellip;</b></span>
+    <i class="sep" aria-hidden="true"></i>
+    <span>uptime <b id="sys-uptime">&mdash;</b></span>
+    <i class="sep" aria-hidden="true"></i>
+    <span>battery <b id="sys-battery">&mdash;</b></span>
+    <i class="sep" aria-hidden="true"></i>
+    <span>regen <b id="sys-regen">&mdash;</b></span>
+    <i class="sep" aria-hidden="true"></i>
+    <span>peers <b id="sys-peers">&mdash;</b></span>
+  </div>
+
   <div class="console-wrap" id="console">
     <div class="console rise" style="--d:.52s">
-      <div class="cbar">
-        <div class="lights"><i></i><i></i><i></i></div>
-        <span class="url">this node / live console</span>
-        <span class="live-tag">live</span>
+      <div class="sec-head">
+        <h2>Node status</h2>
+        <span class="meta"><span class="live-tag">live</span></span>
       </div>
-
-      <div class="con-body">
-        <div class="con-main is-empty" id="peers">
-          <span class="con-stamp"><i aria-hidden="true"></i>healthy</span>
-          <div class="con-peer-head"><span>Connected peers</span><span class="meta" id="nodes-count" hidden>&mdash;</span></div>
-          <svg class="con-wave" id="con-wave" viewBox="0 0 480 56" preserveAspectRatio="none" aria-hidden="true">
-            <line class="grid" x1="0" y1="28" x2="480" y2="28"/>
-            <path class="line ln-ok" d="M0 28h160l8-16 10 32 8-16h50l8-3 6 3h220"/>
-            <path class="line ln-bad" d="M0 28h140l10-2 6 2h40M240 28h80l6 3 8-3h146"/>
-            <line class="grid" x1="196" y1="6" x2="196" y2="50"/>
-            <line class="grid" x1="218" y1="6" x2="218" y2="50"/>
-          </svg>
-          <div class="con-err"><b id="peer-line">not synced yet &middot; last attempt failed</b><span id="peer-detail">&mdash;</span></div>
-          <div id="nodes" hidden>
-            <div class="node-list" id="node-list"></div>
+      <div class="status-grid">
+        <div class="status-block is-empty" id="peers">
+          <div class="k">peers <span id="nodes-count" class="count" hidden>&mdash;</span></div>
+          <div class="peer-state"><b id="peer-line">not synced yet</b><span id="peer-detail" class="muted">&mdash;</span></div>
+          <div id="nodes" hidden><div class="node-list" id="node-list"></div></div>
+          <div id="no-peers" class="con-empty" hidden>
+            <span>Set <code>SYNC</code> to a peer URL to replicate.</span>
           </div>
-          <div id="no-peers" class="con-empty">
-            <b>No peers configured</b>
-            <span>Set <code>SYNC</code> to a peer URL to start replicating.</span>
-          </div>
-          <div class="con-peer-summary" id="peer-summary">&mdash;</div>
+          <div class="status-note" id="peer-summary">&mdash;</div>
         </div>
-        <div class="con-side">
-          <div class="con-block">
-            <div class="k">sync battery</div>
-            <div class="con-val"><span id="hero-battery">&mdash;</span><small id="con-batt-mode">&mdash;</small></div>
-            <div class="con-track" aria-hidden="true"><i id="con-batt-fill"></i></div>
-            <div class="con-mini" style="border-top:0;padding-top:8px"><span class="l">regen</span><b id="con-regen">&mdash;</b></div>
-          </div>
-          <div class="con-mini"><span class="l"><i aria-hidden="true"></i>eviction</span><b id="hero-eviction">&mdash;</b></div>
-          <div class="con-mini">
-            <span class="l">last sweep</span>
-            <span class="con-sweep-wrap">
-              <span class="con-sweep" aria-hidden="true"><svg viewBox="0 0 36 36"><circle class="tr" cx="18" cy="18" r="15"/><circle class="pr" id="con-sweep-arc" cx="18" cy="18" r="15"/></svg></span>
-              <b id="reaper-sweep">No sweep yet</b>
-            </span>
-          </div>
+        <div class="status-block">
+          <div class="k">sync battery</div>
+          <div class="con-val"><span id="hero-battery">&mdash;</span><small id="con-batt-mode">&mdash;</small></div>
+          <div class="con-track" aria-hidden="true"><i id="con-batt-fill"></i></div>
+          <div class="status-row"><span>regen</span><b id="con-regen">&mdash;</b></div>
+        </div>
+        <div class="status-block">
+          <div class="k">data</div>
+          <div class="status-row"><span>events</span><b id="con-events">&mdash;</b></div>
+          <div class="status-row"><span>blobs</span><b id="con-blobs">&mdash;</b></div>
+          <div class="status-row"><span>eviction</span><b id="hero-eviction">&mdash;</b></div>
+          <div class="status-row"><span>last sweep</span><b id="reaper-sweep">No sweep yet</b></div>
         </div>
       </div>
     </div>
@@ -733,6 +751,14 @@ encrypted blobs for files) before publishing.</span></pre>
     if (!total || !bytes) return '0%';
     const p = bytes / total * 100;
     return p < 0.1 ? '<0.1%' : p < 10 ? p.toFixed(1) + '%' : Math.round(p) + '%';
+  };
+  const fmtUptime = (seconds) => {
+    if (seconds == null || !Number.isFinite(Number(seconds))) return '—';
+    const s = Math.max(0, Math.floor(Number(seconds)));
+    const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
+    if (d) return `${d}d ${h}h`;
+    if (h) return `${h}h ${m}m`;
+    return `${m}m ${s % 60}s`;
   };
   const clamp = (v) => Math.min(100, Math.max(0, v));
   const num = (n) => Math.round(n).toLocaleString('en-US');
@@ -884,6 +910,9 @@ encrypted blobs for files) before publishing.</span></pre>
       const s = await res.json();
 
       if (s.version) $('version').textContent = 'v' + s.version;
+      $('sys-version').textContent = s.version ? 'v' + s.version : '—';
+      $('sys-uptime').textContent = fmtUptime(s.uptime_s);
+      $('sys-peers').textContent = String(Array.isArray(s.sync) ? s.sync.length : 0);
 
       const used = s.storage?.used_bytes ?? 0;
       const budget = s.storage?.store_bytes ?? 0;
@@ -979,6 +1008,8 @@ encrypted blobs for files) before publishing.</span></pre>
       $('v-peers-sub').textContent = configuredPeers
         ? (peerIssues ? `${peerIssues} with errors` : 'all reachable')
         : 'none configured';
+      $('con-events').textContent = fmtCount(liveEvents);
+      $('con-blobs').textContent = fmtCount(liveBlobs);
       const sweep = $('reaper-sweep');
       if (sweep) {
         const sweepAgeS = s.reaper?.last_sweep_at ? Math.max(0, Math.floor(Date.now() / 1000 - s.reaper.last_sweep_at)) : null;
@@ -1003,6 +1034,8 @@ encrypted blobs for files) before publishing.</span></pre>
       $('con-batt-fill').style.width = (pct ?? 0) + '%';
       $('con-batt-mode').textContent = b?.mode ?? '—';
       $('con-regen').textContent = b?.regen_per_sec != null ? `+${Math.round(b.regen_per_sec)} / s` : '—';
+      $('sys-battery').textContent = b?.mode ? String(b.mode).replace(/_/g, ' ') : '—';
+      $('sys-regen').textContent = b?.regen_per_sec != null ? `+${Math.round(b.regen_per_sec)}/s` : '—';
       const cells = Array.from($('bat-meter').children).filter((c) => c.offsetParent !== null);
       const lit = pct == null ? 0 : Math.round(pct / 100 * cells.length);
       cells.forEach((c, i) => c.classList.toggle('on', i < lit));
