@@ -663,29 +663,6 @@ encrypted blobs for files) before publishing.</span></pre>
     </div>
   </section>
 
-  <section class="sec grid-section" id="grid" aria-label="Shared canvas">
-    <div class="sec-head"><h2>Shared canvas</h2><span class="meta"><b id="grid-count">0 strokes</b></span></div>
-    <div class="board-tools">
-      <div class="color-presets" id="grid-presets" role="group" aria-label="Preset paint colors"></div>
-      <label class="color-picker" for="grid-color">
-        <input type="color" id="grid-color" value="#c7f36b" aria-label="Choose a custom paint color">
-        <code id="grid-color-value">#C7F36B</code>
-      </label>
-      <label class="width-picker" for="grid-width">
-        <span>size</span>
-        <input type="range" id="grid-width" min="1" max="32" value="8" aria-label="Brush size">
-        <code id="grid-width-value">8</code>
-      </label>
-    </div>
-    <div class="canvas-wrap" id="canvas-wrap">
-      <canvas id="draw-canvas" width="1000" height="1000" role="img" aria-label="Shared drawing canvas, 1000 by 1000"></canvas>
-      <canvas id="draft-canvas" width="1000" height="1000" aria-hidden="true"></canvas>
-    </div>
-    <div class="board-meta"><span id="board-shape">1000&times;1000 canvas</span><span>strokes last up to 1 day</span></div>
-    <p class="game-hint" id="grid-hint">Pick a color, then draw with your mouse, pen, or finger.</p>
-    <p class="grid-back"><a href="#top">↑ Back to top</a></p>
-  </section>
-
   <div class="console-wrap" id="console">
     <div class="console rise" style="--d:.52s">
       <div class="sec-head">
@@ -718,6 +695,29 @@ encrypted blobs for files) before publishing.</span></pre>
       </div>
     </div>
   </div>
+
+  <section class="sec grid-section" id="grid" aria-label="Shared canvas">
+    <div class="sec-head"><h2>Shared canvas</h2><span class="meta"><b id="grid-count">0 strokes</b></span></div>
+    <div class="board-tools">
+      <div class="color-presets" id="grid-presets" role="group" aria-label="Preset paint colors"></div>
+      <label class="color-picker" for="grid-color">
+        <input type="color" id="grid-color" value="#c7f36b" aria-label="Choose a custom paint color">
+        <code id="grid-color-value">#C7F36B</code>
+      </label>
+      <label class="width-picker" for="grid-width">
+        <span>size</span>
+        <input type="range" id="grid-width" min="1" max="32" value="8" aria-label="Brush size">
+        <code id="grid-width-value">8</code>
+      </label>
+    </div>
+    <div class="canvas-wrap" id="canvas-wrap">
+      <canvas id="draw-canvas" width="1000" height="1000" role="img" aria-label="Shared drawing canvas, 1000 by 1000"></canvas>
+      <canvas id="draft-canvas" width="1000" height="1000" aria-hidden="true"></canvas>
+    </div>
+    <div class="board-meta"><span id="board-shape">1000&times;1000 canvas</span><span>strokes last up to 1 day</span></div>
+    <p class="game-hint" id="grid-hint">Pick a color, then draw with your mouse, pen, or finger.</p>
+    <p class="grid-back"><a href="#top">↑ Back to top</a></p>
+  </section>
 </main>
 
 <dl class="sr-only" hidden><dd id="bat-raw"></dd><dd id="ev-next"></dd><dd id="ev-state"></dd><dd id="hero-storage"></dd><dd id="detail-version"></dd></dl>
