@@ -545,7 +545,7 @@
             <circle class="d-track" cx="60" cy="60" r="52"/>
             <circle class="d-used" id="donut-used" cx="60" cy="60" r="52" pathLength="100" stroke-dasharray="0 100"/>
           </svg>
-          <div class="d-core"><b id="storage-used-big">&mdash;</b><span>used</span></div>
+          <div class="d-core"><span>used</span></div>
         </div>
       </div>
       <div class="storage-ledger" aria-label="Storage breakdown">
@@ -916,7 +916,6 @@ encrypted blobs for files) before publishing.</span></pre>
 
       const used = s.storage?.used_bytes ?? 0;
       const budget = s.storage?.store_bytes ?? 0;
-      $('storage-used-big').textContent = fmtBytes(used);
       $('storage-pct').textContent = budget > 0 ? `${fmtShare(used, budget)} of ${fmtBytes(budget)}` : 'No budget set';
 
       const ev = s.events?.bytes ?? 0;
