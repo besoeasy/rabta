@@ -123,7 +123,7 @@
   @keyframes fadeUp{from{opacity:0;transform:translateY(22px)}to{opacity:1;transform:none}}
 
   /* ---------- vitals ---------- */
-  .vitals{position:relative;z-index:1;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0;margin:10px 0 6px}
+  .vitals{position:relative;z-index:1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;margin:10px 0 6px}
   .vital{position:relative;overflow:visible;padding:2px 26px 16px 0;border:0;border-radius:0;background:none;backdrop-filter:none;animation:fadeUp .9s cubic-bezier(.16,1,.3,1) both;animation-delay:var(--d,0s)}
   .vital + .vital{border-left:1px solid var(--line);padding-left:26px}
   .vital .k{display:block;font-family:var(--mono);font-size:0.53125rem;letter-spacing:.18em;text-transform:uppercase;color:var(--muted)}
@@ -527,13 +527,11 @@
     <div class="vital" style="--d:.4s"><span class="k">live events</span><b id="v-events">&mdash;</b><small id="v-events-sub">retained</small></div>
     <div class="vital" style="--d:.46s"><span class="k">blobs</span><b id="v-blobs">&mdash;</b><small id="v-blobs-sub">stored</small></div>
     <div class="vital" style="--d:.52s"><span class="k">storage</span><b id="v-storage">&mdash;</b><small id="v-storage-sub">of budget</small></div>
-    <div class="vital" style="--d:.58s"><span class="k">peers</span><b id="v-peers">&mdash;</b><small id="v-peers-sub">sync</small></div>
   </div>
 
   <div class="vitals vitals-sub" role="group" aria-label="Node stats">
     <div class="vital" style="--d:.62s"><span class="k">uptime</span><b id="v-uptime">&mdash;</b><small>since start</small></div>
     <div class="vital" style="--d:.68s"><span class="k">regen</span><b id="v-regen">&mdash;</b><small>units / sec</small></div>
-    <div class="vital" style="--d:.74s"><span class="k">sync</span><b id="v-sync">&mdash;</b><small>last peer sync</small></div>
     <div class="vital" style="--d:.8s"><span class="k">last sweep</span><b id="v-sweep">&mdash;</b><small>reaper pass</small></div>
   </div>
 
@@ -906,11 +904,6 @@ encrypted blobs for files) before publishing.</span></pre>
       $('v-uptime').textContent = fmtUptime(s.uptime_s);
       const regen = s.limits?.battery?.regen_per_sec;
       $('v-regen').textContent = regen != null ? `${num(regen)}/s` : '—';
-      const peerItems = Array.isArray(s.peers?.items) ? s.peers.items : [];
-      const lastSync = peerItems.reduce((m, p) => Math.max(m, p.last_success_at || 0), 0);
-      $('v-sync').textContent = lastSync
-        ? syncAge(lastSync).replace(/^Synced /, '')
-        : (peerItems.length ? 'not synced' : 'no peer');
       const lastSweepAge = s.reaper?.last_sweep_at ? Math.max(0, Math.floor(Date.now() / 1000 - s.reaper.last_sweep_at)) : null;
       $('v-sweep').textContent = lastSweepAge == null ? 'No sweep yet' : sweepAge(lastSweepAge).replace(/^Swept /, '');
 
@@ -1003,10 +996,6 @@ encrypted blobs for files) before publishing.</span></pre>
       animateStat('v-blobs', liveBlobs, fmtCount);
       animateStat('v-storage', used, fmtBytes);
       $('v-storage-sub').textContent = budget > 0 ? `of ${fmtBytes(budget)}` : 'no budget';
-      animateStat('v-peers', configuredPeers, (v) => String(Math.round(v)));
-      $('v-peers-sub').textContent = configuredPeers
-        ? (peerIssues ? `${peerIssues} with errors` : 'all reachable')
-        : 'none configured';
       $('con-events').textContent = fmtCount(liveEvents);
       $('con-blobs').textContent = fmtCount(liveBlobs);
       const sweep = $('reaper-sweep');
