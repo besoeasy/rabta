@@ -205,20 +205,14 @@
   .color-picker{display:inline-flex;align-items:center;gap:8px;padding:5px 10px 5px 5px;border:1px solid var(--line);border-radius:var(--r-pill);font-size:11px;color:var(--muted);background:var(--card)}
   .color-picker input{inline-size:22px;block-size:22px;padding:0;border:0;border-radius:50%;background:transparent;cursor:pointer}
   .color-picker code{font-size:10.5px;letter-spacing:.02em;color:var(--ink)}
+  .width-picker{display:inline-flex;align-items:center;gap:8px;padding:5px 10px;border:1px solid var(--line);border-radius:var(--r-pill);font-family:var(--mono);font-size:9px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);background:var(--card)}
+  .width-picker input{width:110px;accent-color:var(--accent);cursor:pointer}
+  .width-picker code{font-size:10.5px;letter-spacing:.02em;color:var(--ink);min-width:2ch;text-align:right}
   .board-count{font-family:var(--mono);font-size:9px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--blue);font-variant-numeric:tabular-nums;margin-left:auto}
 
-  .board{position:relative;display:grid;grid-template-columns:repeat(100,minmax(0,1fr));grid-template-rows:repeat(50,minmax(0,1fr));aspect-ratio:2/1;width:100%;
-    border:1px solid var(--line);border-radius:var(--r);overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;background:rgba(255,255,255,.02)}
-  .board.is-stacked{grid-template-columns:repeat(50,minmax(0,1fr));grid-template-rows:repeat(100,minmax(0,1fr));aspect-ratio:1/2}
-  .grid-cell{display:block;min-width:0;min-height:0;padding:0;background:rgba(255,255,255,.025);cursor:pointer;touch-action:none;
-    user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;
-    box-shadow:inset -1px -1px 0 rgba(255,255,255,.04);transition:background-color .12s ease,transform .12s ease}
-  .grid-cell:hover{background:rgba(212,255,122,.16)}
-  .grid-cell.painted{background:var(--paint);animation:cellPop .3s cubic-bezier(.16,1,.3,1)}
-  .grid-cell.just-painted{box-shadow:inset 0 0 0 2px var(--accent)}
-  @keyframes cellPop{from{transform:scale(.82)}to{transform:scale(1)}}
-  .board.is-painting{cursor:crosshair}
-  .board.is-painting .grid-cell{transition:none}
+  .canvas-wrap{position:relative;width:100%;aspect-ratio:1/1;border:1px solid var(--line);border-radius:var(--r);overflow:hidden;background:rgba(255,255,255,.02);cursor:crosshair;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+  #draw-canvas,#draft-canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+  #draft-canvas{pointer-events:none}
   .board-meta{display:flex;justify-content:space-between;gap:12px;margin-top:10px;font-family:var(--mono);font-size:9.5px;letter-spacing:.06em;color:var(--muted);flex-wrap:wrap}
   .game-hint{margin-top:6px;font-size:11px;line-height:1.6;color:var(--muted)}
 
@@ -663,18 +657,26 @@ encrypted blobs for files) before publishing.</span></pre>
     </div>
   </section>
 
-  <section class="sec grid-section" id="grid" aria-label="Shared grid">
-    <div class="sec-head"><h2>Shared grid</h2><span class="meta"><b id="grid-count">0/5000 &middot; 0</b></span></div>
+  <section class="sec grid-section" id="grid" aria-label="Shared canvas">
+    <div class="sec-head"><h2>Shared canvas</h2><span class="meta"><b id="grid-count">0 strokes</b></span></div>
     <div class="board-tools">
       <div class="color-presets" id="grid-presets" role="group" aria-label="Preset paint colors"></div>
       <label class="color-picker" for="grid-color">
         <input type="color" id="grid-color" value="#c7f36b" aria-label="Choose a custom paint color">
         <code id="grid-color-value">#C7F36B</code>
       </label>
+      <label class="width-picker" for="grid-width">
+        <span>size</span>
+        <input type="range" id="grid-width" min="1" max="32" value="8" aria-label="Brush size">
+        <code id="grid-width-value">8</code>
+      </label>
     </div>
-    <div class="board" id="color-grid" role="group" aria-label="Shared 100 column by 50 row color grid"></div>
-    <div class="board-meta"><span id="board-shape">shared 100&times;50 board</span><span>colors last up to 1 day</span></div>
-    <p class="game-hint" id="grid-hint">Pick a color, then tap, click, or drag across tiles.</p>
+    <div class="canvas-wrap" id="canvas-wrap">
+      <canvas id="draw-canvas" width="1000" height="1000" role="img" aria-label="Shared drawing canvas, 1000 by 1000"></canvas>
+      <canvas id="draft-canvas" width="1000" height="1000" aria-hidden="true"></canvas>
+    </div>
+    <div class="board-meta"><span id="board-shape">1000&times;1000 canvas</span><span>strokes last up to 1 day</span></div>
+    <p class="game-hint" id="grid-hint">Pick a color, then draw with your mouse, pen, or finger.</p>
     <p class="grid-back"><a href="#top">↑ Back to top</a></p>
   </section>
 
@@ -1066,35 +1068,41 @@ encrypted blobs for files) before publishing.</span></pre>
 
   /* ---------- shared color grid ---------- */
   const initColorGrid = () => {
-    const grid = $('color-grid');
+    const canvas = $('draw-canvas');
+    const draft = $('draft-canvas');
     const colorInput = $('grid-color');
     const colorValue = $('grid-color-value');
     const colorPresets = $('grid-presets');
+    const widthInput = $('grid-width');
+    const widthValue = $('grid-width-value');
     const countEl = $('grid-count');
     const hint = $('grid-hint');
-    if (!grid || !colorInput || !colorValue || !colorPresets || !countEl || !hint) return;
+    if (!canvas || !draft || !colorInput || !colorValue || !colorPresets || !widthInput || !widthValue || !countEl || !hint) return;
 
-    const COLLECTION = 'shared/color-grid';
-    const WIDTH = 100;
-    const HEIGHT = 50;
-    const CELL_COUNT = WIDTH * HEIGHT;
+    const COLLECTION = 'shared/canvas';
+    const SIZE = 1000;
+    const MAX_POINTS = 1024;
+    const MIN_STEP = 2;
     const COLORS = ['#c7f36b', '#79d4c5', '#62d8f2', '#8cb4ff', '#b39bff', '#f28bd2', '#ff8a80', '#ffb86b', '#f5d76e', '#d5dae2'];
     const TTL = 86400;
     const MAX_HISTORY_PAGES = 1000;
     const STORE_ID = 'rabta.color-grid.identity.v1';
-    const cells = new Map();
+    const ctx = canvas.getContext('2d');
+    const draftCtx = draft.getContext('2d');
+    const strokes = new Map();
     const seen = new Map();
     const pageEtags = new Map();
-    let rendered = new Map();
     const outbox = [];
     let posting = false;
     let pollTimer = null;
     let pollBusy = false;
     let historyDone = false;
     let clockOffset = 0;
+    let drawDirty = false;
     const randomPaletteColor = COLORS[Math.floor(Math.random() * COLORS.length)];
     colorInput.value = randomPaletteColor;
     let selectedColor = randomPaletteColor;
+    let selectedWidth = Number(widthInput.value) || 8;
     const presetButtons = COLORS.map((color) => {
       const button = document.createElement('button');
       button.type = 'button';
@@ -1220,9 +1228,17 @@ encrypted blobs for files) before publishing.</span></pre>
     };
     const parseEvent = (event) => {
       const data = event?.data;
-      if (!event || typeof event.id !== 'string' || !data || data.v !== 1) return null;
-      if (!Number.isInteger(data.x) || data.x < 0 || data.x >= WIDTH || !Number.isInteger(data.y) || data.y < 0 || data.y >= HEIGHT) return null;
+      if (!event || typeof event.id !== 'string' || !data || data.v !== 2) return null;
+      if (!Array.isArray(data.pts) || data.pts.length < 1 || data.pts.length > MAX_POINTS) return null;
+      const pts = [];
+      for (const point of data.pts) {
+        if (!Array.isArray(point) || point.length !== 2) return null;
+        const [x, y] = point;
+        if (!Number.isInteger(x) || x < 0 || x >= SIZE || !Number.isInteger(y) || y < 0 || y >= SIZE) return null;
+        pts.push([x, y]);
+      }
       if (typeof data.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(data.color)) return null;
+      if (!Number.isInteger(data.width) || data.width < 1 || data.width > 32) return null;
       if (typeof data.nonce !== 'string' || !/^[0-9a-f]{16}$/i.test(data.nonce)) return null;
       if (!Number.isSafeInteger(data.rev) || data.rev < 0) return null;
       const owner = typeof event.owner === 'string' ? event.owner.toLowerCase() : '';
@@ -1230,14 +1246,14 @@ encrypted blobs for files) before publishing.</span></pre>
       const at = Number.isFinite(event.created_at) ? event.created_at : now();
       const expiresAt = Number.isFinite(event.expires_at) ? event.expires_at : at + TTL;
       if (expiresAt <= now()) return null;
-      return { id: event.id, owner, x: data.x, y: data.y, color: data.color.toLowerCase(), rev: data.rev, at, expiresAt };
+      return { id: event.id, owner, pts, color: data.color.toLowerCase(), width: data.width, rev: data.rev, at, expiresAt };
     };
 
     const pruneExpired = () => {
       const time = now();
       let changed = false;
-      for (const [key, cell] of cells) {
-        if (cell.expiresAt <= time) { cells.delete(key); changed = true; }
+      for (const [id, stroke] of strokes) {
+        if (stroke.expiresAt <= time) { strokes.delete(id); changed = true; }
       }
       for (const [id, expiresAt] of seen) if (expiresAt <= time) seen.delete(id);
       return changed;
@@ -1248,91 +1264,63 @@ encrypted blobs for files) before publishing.</span></pre>
       seen.set(event.id, item?.expiresAt ?? (Number(event.expires_at) || now() + TTL));
       if (!item) return false;
       if (identity && item.owner === identity.owner) revision = Math.max(revision, item.rev);
-      const key = item.y * WIDTH + item.x;
-      const current = cells.get(key);
-      if (current && compareEvents(current, item) >= 0) return false;
-      cells.set(key, item);
+      if (strokes.has(item.id)) return false;
+      strokes.set(item.id, item);
       return true;
+    };
+
+    const drawStroke = (target, stroke) => {
+      const pts = stroke.pts;
+      if (!pts.length) return;
+      target.save();
+      target.strokeStyle = stroke.color;
+      target.fillStyle = stroke.color;
+      target.lineWidth = stroke.width;
+      target.lineCap = 'round';
+      target.lineJoin = 'round';
+      if (pts.length === 1) {
+        target.beginPath();
+        target.arc(pts[0][0], pts[0][1], stroke.width / 2, 0, Math.PI * 2);
+        target.fill();
+      } else {
+        target.beginPath();
+        target.moveTo(pts[0][0], pts[0][1]);
+        for (let i = 1; i < pts.length; i++) target.lineTo(pts[i][0], pts[i][1]);
+        target.stroke();
+      }
+      target.restore();
+    };
+
+    const paintCanvas = () => {
+      drawDirty = false;
+      ctx.clearRect(0, 0, SIZE, SIZE);
+      const ordered = Array.from(strokes.values()).sort(compareEvents);
+      for (const stroke of ordered) drawStroke(ctx, stroke);
+    };
+    const requestDraw = () => {
+      if (drawDirty) return;
+      drawDirty = true;
+      requestAnimationFrame(paintCanvas);
     };
 
     const render = () => {
       pruneExpired();
       const painters = new Set();
-      const buttons = grid.children;
-      for (const [index, item] of cells) {
-        const button = buttons[index];
-        if (!button) continue;
-        painters.add(item.owner);
-        const prev = rendered.get(index);
-        if (!prev || prev.id !== item.id || prev.color !== item.color) {
-          const x = index % WIDTH;
-          const y = Math.floor(index / WIDTH);
-          button.classList.add('painted');
-          button.style.setProperty('--paint', item.color);
-          button.setAttribute('aria-label', `Row ${y + 1}, column ${x + 1}, color ${item.color}`);
-          button.title = `Row ${y + 1}, column ${x + 1} · ${item.color} · painted by ${item.owner.slice(0, 14)}…`;
-        }
-        button.classList.toggle('just-painted', item.id === latestPaintId);
-      }
-      for (const index of rendered.keys()) {
-        if (cells.has(index)) continue;
-        const button = buttons[index];
-        if (!button) continue;
-        const x = index % WIDTH;
-        const y = Math.floor(index / WIDTH);
-        button.classList.remove('painted', 'just-painted');
-        button.style.removeProperty('--paint');
-        button.setAttribute('aria-label', `Row ${y + 1}, column ${x + 1}, unpainted`);
-        button.title = `Row ${y + 1}, column ${x + 1} · unpainted`;
-      }
-      rendered = new Map(cells);
-      countEl.textContent = `${cells.size}/${CELL_COUNT} · ${painters.size}`;
+      for (const stroke of strokes.values()) painters.add(stroke.owner);
+      countEl.textContent = `${strokes.size} ${strokes.size === 1 ? 'stroke' : 'strokes'} · ${painters.size} ${painters.size === 1 ? 'artist' : 'artists'}`;
       colorValue.textContent = selectedColor.toUpperCase();
+      widthValue.textContent = String(selectedWidth);
       for (const button of presetButtons) button.setAttribute('aria-pressed', String(button.dataset.color === selectedColor));
       hint.textContent = !historyDone
-        ? 'Loading the shared board…'
+        ? 'Loading the shared canvas…'
         : canSign
-          ? 'A random palette color is selected on each visit; use the picker for any custom color. Tap, click, or drag across tiles to paint. Most recent paint wins.'
-          : 'Signing unavailable here — shared board is read-only.';
+          ? 'Draw with your mouse, pen, or finger. Strokes are signed and shared; the newest strokes win.'
+          : 'Signing unavailable here — the shared canvas is read-only.';
+      requestDraw();
     };
 
-    for (let index = 0; index < CELL_COUNT; index++) {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'grid-cell';
-      button.dataset.cell = String(index);
-      button.tabIndex = index === 0 ? 0 : -1;
-      const x = index % WIDTH;
-      const y = Math.floor(index / WIDTH);
-      button.setAttribute('aria-label', `Row ${y + 1}, column ${x + 1}, unpainted`);
-      button.title = `Row ${y + 1}, column ${x + 1} · unpainted`;
-      grid.appendChild(button);
-    }
-
-    /* Mobile layout: the board is split into two halves and stacked. */
     const boardShapeEl = document.getElementById('board-shape');
-    const stackQuery = window.matchMedia ? window.matchMedia('(max-width: 560px)') : null;
-    const HALF = WIDTH / 2;
-    const applyStackedLayout = () => {
-      const stacked = !!(stackQuery && stackQuery.matches);
-      grid.classList.toggle('is-stacked', stacked);
-      grid.setAttribute('aria-label', stacked
-        ? `Shared ${WIDTH} column by ${HEIGHT} row color grid, shown stacked as ${HALF} columns by ${WIDTH} rows on mobile`
-        : `Shared ${WIDTH} column by ${HEIGHT} row color grid`);
-      for (let index = 0; index < grid.children.length; index++) {
-        const button = grid.children[index];
-        if (!stacked) {
-          button.style.order = '';
-          continue;
-        }
-        const x = index % WIDTH;
-        const y = Math.floor(index / WIDTH);
-        button.style.order = x < HALF ? String(y * HALF + x) : String(HALF * HEIGHT + y * HALF + (x - HALF));
-      }
-      if (boardShapeEl) boardShapeEl.textContent = stacked ? `shared ${WIDTH}×${HEIGHT} · stacked ${HALF}×${WIDTH} on mobile` : `shared ${WIDTH}×${HEIGHT} board`;
-    };
-    applyStackedLayout();
-    if (stackQuery && stackQuery.addEventListener) stackQuery.addEventListener('change', applyStackedLayout);
+    if (boardShapeEl) boardShapeEl.textContent = `${SIZE}×${SIZE} canvas`;
 
     const fetchPage = async (cursor) => {
       const params = new URLSearchParams({ collection: COLLECTION, limit: '100' });
@@ -1361,30 +1349,22 @@ encrypted blobs for files) before publishing.</span></pre>
           for (const event of events) addEvent(event);
           cursor = body.next_cursor || null;
           pages++;
-          if (!cursor || cells.size === CELL_COUNT || pages >= MAX_HISTORY_PAGES) break;
+          if (!cursor || pages >= MAX_HISTORY_PAGES) break;
         } while (true);
       } catch {}
       historyDone = true;
       render();
     };
 
-    let latestPaintId = null;
-    let lastCellFocus = 0;
-    const publishCell = async (index) => {
-      if (!canSign || !historyDone) return;
-      const x = index % WIDTH;
-      const y = Math.floor(index / WIDTH);
+    const publishStroke = async (points) => {
+      if (!canSign || !historyDone || !points.length) return;
       const createdAt = now() - 1;
       try {
         revision++;
         writeText(REVISION_KEY, String(revision));
-        const envelope = await buildEnvelope({ v: 1, x, y, color: selectedColor, rev: revision, nonce: randomHex(16) }, createdAt);
-        const item = parseEvent(envelope);
-        if (item) {
-          latestPaintId = item.id;
-          addEvent(envelope);
-          render();
-        }
+        const envelope = await buildEnvelope({ v: 2, pts: points, color: selectedColor, width: selectedWidth, rev: revision, nonce: randomHex(16) }, createdAt);
+        addEvent(envelope);
+        render();
         outbox.push({ envelope, attempts: 0 });
         drain();
       } catch {}
@@ -1442,106 +1422,67 @@ encrypted blobs for files) before publishing.</span></pre>
       colorValue.textContent = selectedColor.toUpperCase();
       for (const button of presetButtons) button.setAttribute('aria-pressed', String(button.dataset.color === selectedColor));
     });
-    /* Drag / swipe painting: press-and-hold (mouse or touch) paints every tile entered. */
-    let isPainting = false;
-    let paintPointerId = null;
-    let strokePainted = new Set();
-    let lastFocusEl = null;
-    const setFocusCell = (button, index) => {
-      lastCellFocus = index;
-      if (lastFocusEl && lastFocusEl !== button) lastFocusEl.tabIndex = -1;
-      button.tabIndex = 0;
-      lastFocusEl = button;
+    widthInput.addEventListener('input', () => {
+      selectedWidth = Math.min(32, Math.max(1, Number(widthInput.value) || 8));
+      widthValue.textContent = String(selectedWidth);
+    });
+
+    /* Freehand drawing: pointer press starts a stroke, movement appends points. */
+    const canvasPoint = (event) => {
+      const rect = canvas.getBoundingClientRect();
+      const x = Math.round((event.clientX - rect.left) / rect.width * SIZE);
+      const y = Math.round((event.clientY - rect.top) / rect.height * SIZE);
+      return [Math.min(SIZE - 1, Math.max(0, x)), Math.min(SIZE - 1, Math.max(0, y))];
     };
-    const paintFromPoint = (clientX, clientY) => {
-      const el = document.elementFromPoint(clientX, clientY);
-      const button = el && el.closest ? el.closest('[data-cell]') : null;
-      if (!button || !grid.contains(button)) return;
-      const index = Number(button.dataset.cell) || 0;
-      setFocusCell(button, index);
-      if (strokePainted.has(index)) return;
-      strokePainted.add(index);
-      publishCell(index);
+    let drawing = false;
+    let drawPointerId = null;
+    let currentPoints = [];
+    const drawDraft = () => {
+      draftCtx.clearRect(0, 0, SIZE, SIZE);
+      if (!currentPoints.length) return;
+      drawStroke(draftCtx, { pts: currentPoints, color: selectedColor, width: selectedWidth });
     };
-    grid.addEventListener('pointerdown', (event) => {
+    const finishStroke = () => {
+      if (!drawing) return;
+      drawing = false;
+      drawPointerId = null;
+      const points = currentPoints;
+      currentPoints = [];
+      draftCtx.clearRect(0, 0, SIZE, SIZE);
+      if (points.length) publishStroke(points);
+    };
+    canvas.addEventListener('pointerdown', (event) => {
       if (event.pointerType === 'mouse' && event.button !== 0) return;
-      if (isPainting) return;
-      const button = event.target.closest ? event.target.closest('[data-cell]') : null;
-      if (!button) return;
+      if (drawing) return;
       if (!canSign || !historyDone) return;
       event.preventDefault();
-      isPainting = true;
-      paintPointerId = event.pointerId;
-      strokePainted = new Set();
-      grid.classList.add('is-painting');
-      const index = Number(button.dataset.cell) || 0;
-      setFocusCell(button, index);
-      strokePainted.add(index);
-      publishCell(index);
+      canvas.setPointerCapture?.(event.pointerId);
+      drawing = true;
+      drawPointerId = event.pointerId;
+      currentPoints = [canvasPoint(event)];
+      drawDraft();
     }, { passive: false });
-    grid.addEventListener('pointermove', (event) => {
-      if (!isPainting || event.pointerId !== paintPointerId) return;
+    canvas.addEventListener('pointermove', (event) => {
+      if (!drawing || event.pointerId !== drawPointerId) return;
       if (event.pointerType === 'mouse' && !(event.buttons & 1)) return;
       event.preventDefault();
-      paintFromPoint(event.clientX, event.clientY);
+      const point = canvasPoint(event);
+      const last = currentPoints[currentPoints.length - 1];
+      if (last && Math.hypot(point[0] - last[0], point[1] - last[1]) < MIN_STEP) return;
+      currentPoints.push(point);
+      if (currentPoints.length >= MAX_POINTS) {
+        finishStroke();
+        return;
+      }
+      drawDraft();
     }, { passive: false });
-    grid.addEventListener('pointerover', (event) => {
-      if (!isPainting || event.pointerId !== paintPointerId) return;
-      if (event.pointerType === 'mouse' && !(event.buttons & 1)) return;
-      const button = event.target.closest ? event.target.closest('[data-cell]') : null;
-      if (!button) return;
-      const index = Number(button.dataset.cell) || 0;
-      setFocusCell(button, index);
-      if (strokePainted.has(index)) return;
-      strokePainted.add(index);
-      publishCell(index);
-    });
     const endStroke = (event) => {
-      if (event && event.pointerId !== undefined && paintPointerId !== null && event.pointerId !== paintPointerId) return;
-      if (!isPainting) return;
-      isPainting = false;
-      paintPointerId = null;
-      grid.classList.remove('is-painting');
+      if (event && event.pointerId !== undefined && drawPointerId !== null && event.pointerId !== drawPointerId) return;
+      finishStroke();
     };
     window.addEventListener('pointerup', endStroke);
     window.addEventListener('pointercancel', endStroke);
-    grid.addEventListener('contextmenu', (event) => { if (isPainting) event.preventDefault(); });
-    /* Single tap still works when JS pointer events are unavailable: */
-    grid.addEventListener('click', (event) => {
-      if (isPainting || paintPointerId !== null) return;
-      const button = event.target.closest('[data-cell]');
-      if (!button) return;
-      const index = Number(button.dataset.cell) || 0;
-      setFocusCell(button, index);
-      publishCell(index);
-    });
-    grid.addEventListener('focusin', (event) => {
-      const button = event.target.closest('[data-cell]');
-      if (!button) return;
-      setFocusCell(button, Number(button.dataset.cell) || 0);
-    });
-    grid.addEventListener('keydown', (event) => {
-      const button = event.target.closest('[data-cell]');
-      if (!button) return;
-      const index = Number(button.dataset.cell) || 0;
-      const offsets = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -WIDTH, ArrowDown: WIDTH };
-      if (event.key === 'Home') lastCellFocus = 0;
-      else if (event.key === 'End') lastCellFocus = CELL_COUNT - 1;
-      else if (offsets[event.key] != null) {
-        const offset = offsets[event.key];
-        const next = index + offset;
-        if (next < 0 || next >= CELL_COUNT || (Math.abs(offset) === 1 && Math.floor(next / WIDTH) !== Math.floor(index / WIDTH))) return;
-        lastCellFocus = next;
-      } else if (event.key === ' ' || event.key === 'Enter') {
-        event.preventDefault();
-        publishCell(index);
-        return;
-      } else return;
-      event.preventDefault();
-      const nextButton = grid.children[lastCellFocus];
-      if (nextButton) setFocusCell(nextButton, lastCellFocus);
-      nextButton.focus();
-    });
+    canvas.addEventListener('contextmenu', (event) => { if (drawing) event.preventDefault(); });
     document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
     render();
     loadHistory().then(poll);
