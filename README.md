@@ -84,8 +84,10 @@ Environment variables or `/data/config.env`: `PORT`, `DATA`, `STORAGE`, `POLICY`
 - [Project site](https://rabta.space)
 - [Container images](https://github.com/besoeasy/rabta/pkgs/container/rabta)
 - [Releases](https://github.com/besoeasy/rabta/releases)
-- [License](LICENSE) — Apache-2.0
+- [License](LICENSE) — Apache-2.0 (see also [NOTICE](NOTICE))
 
 ## License and attribution
 
-Rabta is licensed under the [Apache License, Version 2.0](LICENSE). When redistributing Rabta, preserve the copyright and author attribution notice. The original developer is **Aman Singh**, also known as **Aman Singh Kattal** ([besoeasy.com](https://besoeasy.com), [@besoeasy](https://github.com/besoeasy)).
+Rabta is licensed under the Apache License 2.0. See LICENSE and NOTICE.
+
+The original developer is **Aman Singh**, also known as **Aman Singh Katal** ([besoeasy.com](https://besoeasy.com), [@besoeasy](https://github.com/besoeasy)).
