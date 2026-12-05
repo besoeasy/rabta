@@ -565,6 +565,7 @@
     <div class="storage-totals">
       <span>events <b id="storage-events-count">&mdash;</b></span>
       <span>blobs <b id="storage-blobs-count">&mdash;</b></span>
+      <span>max blob <b id="storage-max-blob">&mdash;</b></span>
     </div>
     <p class="storage-caption">Events plus claimed and unclaimed blobs on disk, measured against the node budget.</p>
   </section>
@@ -945,6 +946,7 @@ encrypted blobs for files) before publishing.</span></pre>
       $('unclaimed-count').textContent = fmtCount(unclaimedBlobs);
 
       const perBlob = s.blobs?.max_single_bytes ?? 0;
+      $('storage-max-blob').textContent = fmtBytes(perBlob);
       $('hero-storage').textContent = `${fmtBytes(used)} / ${fmtBytes(budget)}`;
       $('detail-version').textContent = s.version ? 'v' + s.version : '—';
 
