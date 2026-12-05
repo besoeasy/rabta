@@ -123,19 +123,18 @@
   @keyframes fadeUp{from{opacity:0;transform:translateY(22px)}to{opacity:1;transform:none}}
 
   /* ---------- vitals ---------- */
-  .vitals{position:relative;z-index:1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;margin:10px 0 6px}
+  .vitals{position:relative;z-index:1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;margin:10px 0 0}
   .vital{position:relative;overflow:visible;padding:2px 26px 16px 0;border:0;border-radius:0;background:none;backdrop-filter:none;animation:fadeUp .9s cubic-bezier(.16,1,.3,1) both;animation-delay:var(--d,0s)}
   .vital + .vital{border-left:1px solid var(--line);padding-left:26px}
-  .vital .k{display:block;font-family:var(--mono);font-size:0.53125rem;letter-spacing:.18em;text-transform:uppercase;color:var(--muted)}
+  .vital .k{display:block;font-family:var(--mono);font-size:0.59375rem;letter-spacing:.18em;text-transform:uppercase;color:var(--muted)}
   .vital b{display:block;font-size:clamp(34px,4.2vw,56px);line-height:.95;font-weight:650;letter-spacing:-.065em;margin-top:14px;font-variant-numeric:tabular-nums slashed-zero;
     background:linear-gradient(100deg,var(--ink) 20%,var(--accent) 60%,var(--blue) 100%);background-size:220% 100%;
     -webkit-background-clip:text;background-clip:text;color:transparent;animation:shine 9s ease-in-out infinite;filter:drop-shadow(0 0 18px rgba(212,255,122,.12))}
   .vital:nth-child(2) b{animation-delay:-2s}
   .vital:nth-child(3) b{animation-delay:-4s}
   .vital:nth-child(4) b{animation-delay:-6s}
-  .vital small{display:block;font-family:var(--mono);font-size:0.5625rem;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-top:9px;font-variant-numeric:tabular-nums}
-  .vitals-sub{margin-top:0;padding-top:0}
-  .vitals-sub .vital{padding-top:0;padding-bottom:16px}
+  .vital:nth-child(n+4) b{animation:none}
+  .vital small{display:block;font-family:var(--mono);font-size:0.625rem;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-top:9px;font-variant-numeric:tabular-nums}
   .vital::after{content:"";position:absolute;left:0;right:26px;bottom:0;height:1px;background:linear-gradient(90deg,transparent,var(--accent),transparent);opacity:.4;animation:vitalSweep 4.5s ease-in-out infinite}
   .vital + .vital::after{left:26px}
   .vital:nth-child(2n)::after{animation-delay:1.2s;background:linear-gradient(90deg,transparent,var(--blue),transparent)}
@@ -143,7 +142,7 @@
   @keyframes vitalSweep{0%,100%{transform:translateX(-60%);opacity:0}45%{opacity:.5}55%{opacity:.5}100%{transform:translateX(60%);opacity:0}}
 
   /* ---------- console ---------- */
-  .console-wrap{position:relative;padding:18px 0 0}
+  .console-wrap{position:relative;padding:26px 0 0}
   .console-wrap::before{content:"";position:absolute;inset:18px 0 0;pointer-events:none;
     background:none}
   .console{position:relative;border:0;border-radius:0;background:none;backdrop-filter:none;box-shadow:none;overflow:visible;transition:none}
@@ -200,7 +199,7 @@
   .con-empty span{font-size:0.71875rem;line-height:1.6;color:var(--muted)}
   .con-empty code{font-family:var(--mono);font-size:0.65625rem;padding:1px 5px;border:1px solid var(--line);border-radius:5px;background:rgba(255,255,255,.05);color:var(--accent)}
   .con-block .k{font-family:var(--mono);font-size:0.5625rem;font-weight:600;letter-spacing:.16em;text-transform:uppercase;color:var(--muted);margin-bottom:5px}
-  .con-val{display:flex;align-items:baseline;gap:6px;font-size:24px;font-weight:600;letter-spacing:-.04em;font-variant-numeric:tabular-nums}
+  .con-val{display:flex;align-items:baseline;gap:6px;font-size:1.5rem;font-weight:600;letter-spacing:-.04em;font-variant-numeric:tabular-nums}
   .con-val small{font-size:0.625rem;font-weight:500;letter-spacing:0;color:var(--blue)}
   .con-track{height:7px;border-radius:var(--r-pill);background:rgba(255,255,255,.07);margin-top:9px;overflow:hidden;position:relative}
   .con-track i{display:block;height:100%;width:0;border-radius:var(--r-pill);background:linear-gradient(90deg,var(--green),var(--accent));transition:width .6s cubic-bezier(.4,0,.2,1);box-shadow:0 0 12px rgba(212,255,122,.45)}
@@ -241,7 +240,7 @@
   #battery .battery{flex:1}
   .battery{display:flex;flex-direction:column}
   .battery-top{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap}
-  .battery .pct{font-size:38px;line-height:1;font-weight:600;letter-spacing:-.05em;font-variant-numeric:tabular-nums slashed-zero}
+  .battery .pct{font-size:2.375rem;line-height:1;font-weight:600;letter-spacing:-.05em;font-variant-numeric:tabular-nums slashed-zero}
   .battery .mode{font-family:var(--mono);font-size:0.5625rem;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--blue);border:1px solid currentColor;border-radius:var(--r-pill);padding:4px 8px;margin-bottom:2px}
   .battery .mode.on{color:var(--green)}
   .battery.low .mode{color:var(--amber)}
@@ -262,15 +261,14 @@
   .bstat .v{font-size:0.9375rem;font-weight:600;letter-spacing:-.01em;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 
   .bottom{display:grid;grid-template-columns:1fr 1.1fr;gap:24px;align-items:stretch}
-  .bottom .sec{padding-top:34px}
 
   /* ---------- sections ---------- */
   .sec{position:relative;padding:34px 0;margin-top:26px;border:0;border-radius:0;background:none;backdrop-filter:none;box-shadow:none;animation:fadeUp .9s cubic-bezier(.16,1,.3,1) both}
   #storage{animation-delay:.08s}
-  #events-section{animation-delay:.38s}
-  .bottom .sec{animation-delay:.2s}
-  #agent{animation-delay:.26s}
-  .grid-section{animation-delay:.32s}
+  #events-section{animation-delay:.32s}
+  .bottom .sec{animation-delay:.16s}
+  #agent{animation-delay:.24s}
+  .grid-section{animation-delay:.48s}
   .bottom{margin-top:0}
   .sec-head{display:flex;align-items:baseline;justify-content:space-between;gap:16px;margin-bottom:20px;flex-wrap:wrap;border-top:0;padding-top:0}
   .sec-head h2{display:inline-flex;align-items:center;gap:9px;font-size:0.875rem;font-weight:600;letter-spacing:.02em}
@@ -288,7 +286,7 @@
   .duo{display:grid;grid-template-columns:1.15fr 1fr;gap:20px}
   .duo > div{min-width:0}
 
-  .big{font-size:38px;line-height:1;font-weight:600;letter-spacing:-.05em;font-variant-numeric:tabular-nums slashed-zero}
+  .big{font-size:2.375rem;line-height:1;font-weight:600;letter-spacing:-.05em;font-variant-numeric:tabular-nums slashed-zero}
   .big small{font-size:0.6875rem;font-weight:500;letter-spacing:-.004em;color:var(--muted);margin-left:4px}
   .track{height:8px;border-radius:var(--r-pill);display:flex;overflow:hidden;margin:16px 0 12px;border:1px solid var(--line);background:rgba(255,255,255,.03)}
   .track i{display:block;height:100%;transition:width .7s cubic-bezier(.4,0,.2,1)}
@@ -308,8 +306,6 @@
   .d-track{fill:none;stroke:rgba(255,255,255,.07);stroke-width:12}
   .d-used{fill:none;stroke:var(--accent);stroke-width:12;stroke-linecap:round;transition:stroke-dasharray .9s cubic-bezier(.4,0,.2,1);filter:drop-shadow(0 0 8px rgba(212,255,122,.55))}
   .d-core{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:0 26px}
-  .d-core b{font-size:34px;line-height:1;font-weight:650;letter-spacing:-.055em;font-variant-numeric:tabular-nums slashed-zero;overflow-wrap:anywhere;
-    background:linear-gradient(100deg,var(--ink),var(--accent));background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:shine 7s ease-in-out infinite}
   .d-core span{font-family:var(--mono);font-size:0.53125rem;font-weight:600;letter-spacing:.16em;text-transform:uppercase;color:var(--muted);margin-top:7px}
   .storage-totals{display:flex;gap:24px;flex-wrap:wrap;margin:20px 0 12px;font-family:var(--mono);font-size:0.5625rem;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
   .storage-totals b{display:inline-block;margin-left:8px;font-size:0.875rem;font-weight:600;letter-spacing:-.02em;text-transform:none;color:var(--ink);font-variant-numeric:tabular-nums}
@@ -461,7 +457,7 @@
   }
   @media (max-width:640px){
     .con-main,.con-side{padding:16px}
-    .sec{padding:22px 18px;border-radius:18px}
+    .sec{padding:22px 18px;border-radius:18px;background:var(--card);border:1px solid var(--line)}
     .agent-links{margin-left:0}
     .idrow{grid-template-columns:1fr auto;gap:4px 14px}
     .idrow .k{grid-row:1;grid-column:1}
@@ -483,6 +479,9 @@
     .sweep{display:none}
     .trace-draw{stroke-dashoffset:240}
     h1{background-position:0 50%}
+  }
+  @media (forced-colors:active){
+    h1,.vital b{-webkit-text-fill-color:CanvasText;background:none;color:CanvasText}
   }
 
 </style>
@@ -526,12 +525,9 @@
     <div class="vital" style="--d:.4s"><span class="k">live events</span><b id="v-events">&mdash;</b><small id="v-events-sub">retained</small></div>
     <div class="vital" style="--d:.46s"><span class="k">blobs</span><b id="v-blobs">&mdash;</b><small id="v-blobs-sub">stored</small></div>
     <div class="vital" style="--d:.52s"><span class="k">storage</span><b id="v-storage">&mdash;</b><small id="v-storage-sub">of budget</small></div>
-  </div>
-
-  <div class="vitals vitals-sub" role="group" aria-label="Node stats">
-    <div class="vital" style="--d:.62s"><span class="k">uptime</span><b id="v-uptime">&mdash;</b><small>since start</small></div>
-    <div class="vital" style="--d:.68s"><span class="k">regen</span><b id="v-regen">&mdash;</b><small>units / sec</small></div>
-    <div class="vital" style="--d:.8s"><span class="k">last sweep</span><b id="v-sweep">&mdash;</b><small>reaper pass</small></div>
+    <div class="vital" style="--d:.58s"><span class="k">uptime</span><b id="v-uptime">&mdash;</b><small>since start</small></div>
+    <div class="vital" style="--d:.64s"><span class="k">regen</span><b id="v-regen">&mdash;</b><small>units / sec</small></div>
+    <div class="vital" style="--d:.7s"><span class="k">last sweep</span><b id="v-sweep">&mdash;</b><small>reaper pass</small></div>
   </div>
 
 
@@ -662,7 +658,7 @@ encrypted blobs for files) before publishing.</span></pre>
   </section>
 
   <div class="console-wrap" id="console">
-    <div class="console rise" style="--d:.52s">
+    <div class="console rise" style="--d:.4s">
       <div class="sec-head">
         <h2>Node status</h2>
         <span class="meta"><span class="live-tag">live</span></span>
@@ -681,14 +677,12 @@ encrypted blobs for files) before publishing.</span></pre>
           <div class="k">sync battery</div>
           <div class="con-val"><span id="hero-battery">&mdash;</span><small id="con-batt-mode">&mdash;</small></div>
           <div class="con-track" aria-hidden="true"><i id="con-batt-fill"></i></div>
-          <div class="status-row"><span>regen</span><b id="con-regen">&mdash;</b></div>
         </div>
         <div class="status-block">
           <div class="k">data</div>
           <div class="status-row"><span>events</span><b id="con-events">&mdash;</b></div>
           <div class="status-row"><span>blobs</span><b id="con-blobs">&mdash;</b></div>
           <div class="status-row"><span>eviction</span><b id="hero-eviction">&mdash;</b></div>
-          <div class="status-row"><span>last sweep</span><b id="reaper-sweep">No sweep yet</b></div>
         </div>
       </div>
     </div>
@@ -749,10 +743,20 @@ encrypted blobs for files) before publishing.</span></pre>
     const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
     if (d) return `${d}d ${h}h`;
     if (h) return `${h}h ${m}m`;
-    return `${m}m ${s % 60}s`;
+    if (m) return `${m}m ${s % 60}s`;
+    return `${s}s`;
   };
   const clamp = (v) => Math.min(100, Math.max(0, v));
   const num = (n) => Math.round(n).toLocaleString('en-US');
+  const fmtRate = (n) => `${num(n)}/s`;
+  const fmtBytesIn = (b, ref) => {
+    if (b == null) return '—';
+    const u = ['B', 'KB', 'MB', 'GB', 'TB'];
+    let i = 0, r = ref;
+    while (r >= 1024 && i < u.length - 1) { r /= 1024; i++; }
+    const v = b / Math.pow(1024, i);
+    return `${i === 0 ? v : v.toFixed(1)} ${u[i]}`;
+  };
   const hostOf = (u) => { try { return new URL(u).host; } catch { return u; } };
   const originOf = (u) => { try { return new URL(u).origin; } catch { return u; } };
   /* Count-up for the vitals: animates from the last shown value to the new one. */
@@ -903,7 +907,7 @@ encrypted blobs for files) before publishing.</span></pre>
       if (s.version) $('version').textContent = 'v' + s.version;
       $('v-uptime').textContent = fmtUptime(s.uptime_s);
       const regen = s.limits?.battery?.regen_per_sec;
-      $('v-regen').textContent = regen != null ? `${num(regen)}/s` : '—';
+      $('v-regen').textContent = regen != null ? fmtRate(regen) : '—';
       const lastSweepAge = s.reaper?.last_sweep_at ? Math.max(0, Math.floor(Date.now() / 1000 - s.reaper.last_sweep_at)) : null;
       $('v-sweep').textContent = lastSweepAge == null ? 'No sweep yet' : sweepAge(lastSweepAge).replace(/^Swept /, '');
 
@@ -933,7 +937,7 @@ encrypted blobs for files) before publishing.</span></pre>
       $('zm-events').style.flexGrow = (ev / zmTotal * 100).toFixed(3);
       $('zm-claimed').style.flexGrow = (cl / zmTotal * 100).toFixed(3);
       $('zm-unclaimed').style.flexGrow = (un / zmTotal * 100).toFixed(3);
-      $('storage-free').textContent = budget > 0 ? fmtBytes(free) : '—';
+      $('storage-free').textContent = budget > 0 ? fmtBytesIn(free, budget) : '—';
       $('storage-free-share').textContent = budget > 0 ? fmtShare(free, denom) : '—';
       const liveEvents = s.events?.live ?? 0;
       const liveBlobs = s.blobs?.live ?? 0;
@@ -999,20 +1003,6 @@ encrypted blobs for files) before publishing.</span></pre>
       $('v-storage-sub').textContent = budget > 0 ? `of ${fmtBytes(budget)}` : 'no budget';
       $('con-events').textContent = fmtCount(liveEvents);
       $('con-blobs').textContent = fmtCount(liveBlobs);
-      const sweep = $('reaper-sweep');
-      if (sweep) {
-        const sweepAgeS = s.reaper?.last_sweep_at ? Math.max(0, Math.floor(Date.now() / 1000 - s.reaper.last_sweep_at)) : null;
-        sweep.textContent = sweepAge(sweepAgeS);
-        if (s.reaper?.interval_s) {
-          sweep.title = `Reaper sweep: ${sweepAge(sweepAgeS)} (interval ${Math.round(s.reaper.interval_s / 60)}m)`;
-          const arc = $('con-sweep-arc');
-          if (arc && sweepAgeS != null) {
-            const circ = 2 * Math.PI * 15;
-            const frac = Math.min(1, sweepAgeS / s.reaper.interval_s);
-            arc.setAttribute('stroke-dasharray', `${(frac * circ).toFixed(1)} ${circ.toFixed(1)}`);
-          }
-        }
-      }
 
       renderNodes(s.peers?.items ?? []);
 
@@ -1022,7 +1012,6 @@ encrypted blobs for files) before publishing.</span></pre>
       $('hero-battery').textContent = $('bat-pct').textContent;
       $('con-batt-fill').style.width = (pct ?? 0) + '%';
       $('con-batt-mode').textContent = b?.mode ?? '—';
-      $('con-regen').textContent = b?.regen_per_sec != null ? `+${Math.round(b.regen_per_sec)} / s` : '—';
       const cells = Array.from($('bat-meter').children).filter((c) => c.offsetParent !== null);
       const lit = pct == null ? 0 : Math.round(pct / 100 * cells.length);
       cells.forEach((c, i) => c.classList.toggle('on', i < lit));
@@ -1030,7 +1019,7 @@ encrypted blobs for files) before publishing.</span></pre>
       $('bat-stored').textContent = b && b.max > 0 ? num(b.remaining) : '\u2014';
       $('bat-capacity').textContent = b && b.max > 0 ? num(b.max) : '\u2014';
       $('bat-regen').textContent = b?.regen_per_sec != null
-        ? `+${Number(b.regen_per_sec).toLocaleString('en-US')} units / sec`
+        ? `+${fmtRate(b.regen_per_sec)}`
         : 'No battery reading yet';
       const mode = $('bat-mode');
       const label = String(b?.mode ?? '').replace(/_/g, ' ');
