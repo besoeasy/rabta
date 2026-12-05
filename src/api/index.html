@@ -143,11 +143,6 @@
   .vital + .vital::after{left:26px}
   .vital:nth-child(2n)::after{animation-delay:1.2s;background:linear-gradient(90deg,transparent,var(--blue),transparent)}
   .vital:nth-child(3n)::after{animation-delay:2.1s}
-  .sysrow{display:flex;align-items:center;gap:10px 22px;flex-wrap:wrap;margin:6px 0 4px;font-family:var(--mono);font-size:0.59375rem;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
-  .sysrow span{display:inline-flex;align-items:baseline;gap:7px}
-  .sysrow b{font-weight:600;color:var(--ink);letter-spacing:.04em;text-transform:none;font-variant-numeric:tabular-nums}
-  .sysrow .dot{width:5px;height:5px;border-radius:50%;background:var(--green);display:inline-block;box-shadow:0 0 8px rgba(74,222,128,.6);animation:ev-blink 2.6s ease-in-out infinite}
-  .sysrow .sep{width:1px;height:10px;background:var(--line);display:inline-block}
   @keyframes vitalSweep{0%,100%{transform:translateX(-60%);opacity:0}45%{opacity:.5}55%{opacity:.5}100%{transform:translateX(60%);opacity:0}}
 
   /* ---------- console ---------- */
@@ -540,7 +535,7 @@
   <div class="vitals vitals-sub" role="group" aria-label="Node stats">
     <div class="vital" style="--d:.62s"><span class="k">uptime</span><b id="v-uptime">&mdash;</b><small>since start</small></div>
     <div class="vital" style="--d:.68s"><span class="k">regen</span><b id="v-regen">&mdash;</b><small>units / sec</small></div>
-    <div class="vital" style="--d:.74s"><span class="k">max ttl</span><b id="v-ttl">&mdash;</b><small>event lifetime cap</small></div>
+    <div class="vital" style="--d:.74s"><span class="k">sync</span><b id="v-sync">&mdash;</b><small>last peer sync</small></div>
     <div class="vital" style="--d:.8s"><span class="k">last sweep</span><b id="v-sweep">&mdash;</b><small>reaper pass</small></div>
   </div>
 
@@ -693,18 +688,6 @@ encrypted blobs for files) before publishing.</span></pre>
     <p class="grid-back"><a href="#top">↑ Back to top</a></p>
   </section>
 
-  <div class="sysrow" role="group" aria-label="System">
-    <span><i class="dot" aria-hidden="true"></i>node <b id="sys-version">v&hellip;</b></span>
-    <i class="sep" aria-hidden="true"></i>
-    <span>uptime <b id="sys-uptime">&mdash;</b></span>
-    <i class="sep" aria-hidden="true"></i>
-    <span>battery <b id="sys-battery">&mdash;</b></span>
-    <i class="sep" aria-hidden="true"></i>
-    <span>regen <b id="sys-regen">&mdash;</b></span>
-    <i class="sep" aria-hidden="true"></i>
-    <span>peers <b id="sys-peers">&mdash;</b></span>
-  </div>
-
   <div class="console-wrap" id="console">
     <div class="console rise" style="--d:.52s">
       <div class="sec-head">
@@ -771,11 +754,6 @@ encrypted blobs for files) before publishing.</span></pre>
     if (d) return `${d}d ${h}h`;
     if (h) return `${h}h ${m}m`;
     return `${m}m ${s % 60}s`;
-  };
-  const fmtTtl = (seconds) => {
-    const s = Math.max(0, Math.floor(Number(seconds) || 0));
-    const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600);
-    return d ? (h ? `${d}d ${h}h` : `${d}d`) : `${h}h`;
   };
   const clamp = (v) => Math.min(100, Math.max(0, v));
   const num = (n) => Math.round(n).toLocaleString('en-US');
@@ -927,13 +905,14 @@ encrypted blobs for files) before publishing.</span></pre>
       const s = await res.json();
 
       if (s.version) $('version').textContent = 'v' + s.version;
-      $('sys-version').textContent = s.version ? 'v' + s.version : '—';
-      $('sys-uptime').textContent = fmtUptime(s.uptime_s);
-      $('sys-peers').textContent = String(Array.isArray(s.sync) ? s.sync.length : 0);
       $('v-uptime').textContent = fmtUptime(s.uptime_s);
       const regen = s.limits?.battery?.regen_per_sec;
       $('v-regen').textContent = regen != null ? `${num(regen)}/s` : '—';
-      $('v-ttl').textContent = s.limits?.max_ttl_s ? fmtTtl(s.limits.max_ttl_s) : '—';
+      const peerItems = Array.isArray(s.peers?.items) ? s.peers.items : [];
+      const lastSync = peerItems.reduce((m, p) => Math.max(m, p.last_success_at || 0), 0);
+      $('v-sync').textContent = lastSync
+        ? syncAge(lastSync).replace(/^Synced /, '')
+        : (peerItems.length ? 'not synced' : 'no peer');
       const lastSweepAge = s.reaper?.last_sweep_at ? Math.max(0, Math.floor(Date.now() / 1000 - s.reaper.last_sweep_at)) : null;
       $('v-sweep').textContent = lastSweepAge == null ? 'No sweep yet' : sweepAge(lastSweepAge).replace(/^Swept /, '');
 
@@ -1056,8 +1035,6 @@ encrypted blobs for files) before publishing.</span></pre>
       $('con-batt-fill').style.width = (pct ?? 0) + '%';
       $('con-batt-mode').textContent = b?.mode ?? '—';
       $('con-regen').textContent = b?.regen_per_sec != null ? `+${Math.round(b.regen_per_sec)} / s` : '—';
-      $('sys-battery').textContent = b?.mode ? String(b.mode).replace(/_/g, ' ') : '—';
-      $('sys-regen').textContent = b?.regen_per_sec != null ? `+${Math.round(b.regen_per_sec)}/s` : '—';
       const cells = Array.from($('bat-meter').children).filter((c) => c.offsetParent !== null);
       const lit = pct == null ? 0 : Math.round(pct / 100 * cells.length);
       cells.forEach((c, i) => c.classList.toggle('on', i < lit));
