@@ -492,7 +492,7 @@
     .node .pc{grid-column:3;grid-row:1}
     .node .meter{grid-column:2 / -1;grid-row:2}
     .event-table{min-width:0}
-    .event-table th:nth-child(4),.event-table td:nth-child(4){display:none}
+    .event-table th:nth-child(5),.event-table td:nth-child(5){display:none}
   }
   @media (max-width:640px){
     .con-main,.con-side{padding:16px}
@@ -698,8 +698,8 @@ encrypted blobs for files) before publishing.</span></pre>
     <div class="sec-head"><h2>Recent events</h2><span class="meta" id="recent-count">&mdash;</span></div>
     <div class="table-wrap" tabindex="0" role="region" aria-label="Recent events table">
       <table class="event-table">
-        <thead><tr><th scope="col">Age</th><th scope="col">Event</th><th scope="col">Collection</th><th scope="col">Blobs</th><th scope="col">Size</th></tr></thead>
-        <tbody id="recent-events"><tr><td class="events-empty" colspan="5">Loading recent events&hellip;</td></tr></tbody>
+        <thead><tr><th scope="col">Age</th><th scope="col">Expires</th><th scope="col">Event</th><th scope="col">Collection</th><th scope="col">Blobs</th><th scope="col">Size</th></tr></thead>
+        <tbody id="recent-events"><tr><td class="events-empty" colspan="6">Loading recent events&hellip;</td></tr></tbody>
       </table>
     </div>
   </section>
@@ -1632,6 +1632,15 @@ encrypted blobs for files) before publishing.</span></pre>
       if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`;
       return `${Math.floor(seconds / 86400)}d ago`;
     };
+    const relativeUntil = (timestamp) => {
+      if (timestamp == null || timestamp === '' || !Number.isFinite(Number(timestamp))) return '—';
+      const seconds = Math.floor(Number(timestamp) - Date.now() / 1000);
+      if (seconds <= 0) return 'expired';
+      if (seconds < 60) return `in ${seconds}s`;
+      if (seconds < 3600) return `in ${Math.floor(seconds / 60)}m`;
+      if (seconds < 86400) return `in ${Math.floor(seconds / 3600)}h`;
+      return `in ${Math.floor(seconds / 86400)}d`;
+    };
     const fmtBytes = (b) => {
       if (b == null || !isFinite(b)) return '—';
       const u = ['B', 'KB', 'MB', 'GB'];
@@ -1657,7 +1666,7 @@ encrypted blobs for files) before publishing.</span></pre>
           const row = document.createElement('tr');
           const cell = document.createElement('td');
           cell.className = 'events-empty';
-          cell.colSpan = 5;
+          cell.colSpan = 6;
           cell.textContent = 'No live events yet.';
           row.appendChild(cell);
           body.replaceChildren(row);
@@ -1671,6 +1680,11 @@ encrypted blobs for files) before publishing.</span></pre>
           created.dataset.label = 'Age';
           created.textContent = relativeTime(event.created_at);
           created.title = event.created_at ? new Date(Number(event.created_at) * 1000).toISOString() : '';
+          const expires = document.createElement('td');
+          expires.className = 'dim';
+          expires.dataset.label = 'Expires';
+          expires.textContent = relativeUntil(event.expires_at);
+          expires.title = event.expires_at != null && Number.isFinite(Number(event.expires_at)) ? new Date(Number(event.expires_at) * 1000).toISOString() : '';
           const id = document.createElement('td');
           id.dataset.label = 'Event';
           const link = document.createElement('a');
@@ -1691,7 +1705,7 @@ encrypted blobs for files) before publishing.</span></pre>
           size.className = 'dim';
           size.dataset.label = 'Size';
           size.textContent = fmtBytes(eventSize(event));
-          row.append(created, id, collection, blobs, size);
+          row.append(created, expires, id, collection, blobs, size);
           fragment.appendChild(row);
         }
         body.replaceChildren(fragment);
@@ -1700,7 +1714,7 @@ encrypted blobs for files) before publishing.</span></pre>
           const row = document.createElement('tr');
           const cell = document.createElement('td');
           cell.className = 'events-empty';
-          cell.colSpan = 5;
+          cell.colSpan = 6;
           cell.style.color = 'var(--amber)';
           cell.textContent = 'Recent events are temporarily unavailable.';
           row.appendChild(cell);
