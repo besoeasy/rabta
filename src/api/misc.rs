@@ -17,7 +17,7 @@ fn endpoint(method: &str, path: &str) -> String {
 }
 
 /// Self-contained node status page (no external assets), embedded at build time.
-pub const INDEX_HTML: &str = include_str!("index.html");
+pub const INDEX_HTML: &str = include_str!("../../ui/index.html");
 
 /// `GET /` — self-contained HTML status page (UI only).
 pub async fn index() -> axum::response::Response {
@@ -32,6 +32,102 @@ pub async fn index() -> axum::response::Response {
         INDEX_HTML,
     )
         .into_response()
+}
+
+/// `GET /ui/{path}` — dashboard assets embedded at build time.
+///
+/// Everything the page needs ships inside the binary: Vue and tweetnacl are
+/// vendored under `ui/vendor/`, never loaded from a CDN.
+fn ui_asset_lookup(path: &str) -> Option<(&'static str, &'static [u8])> {
+    match path {
+        "styles.css" => Some((
+            "text/css; charset=utf-8",
+            include_bytes!("../../ui/styles.css"),
+        )),
+        "app.js" => Some((
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../ui/app.js"),
+        )),
+        "lib/vue.js" => Some((
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../ui/lib/vue.js"),
+        )),
+        "lib/format.js" => Some((
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../ui/lib/format.js"),
+        )),
+        "lib/store.js" => Some((
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../ui/lib/store.js"),
+        )),
+        "lib/copy.js" => Some((
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../ui/lib/copy.js"),
+        )),
+        "lib/motion.js" => Some((
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../ui/lib/motion.js"),
+        )),
+        "components/vitals-grid.js" => Some((
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../ui/components/vitals-grid.js"),
+        )),
+        "components/storage-panel.js" => Some((
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../ui/components/storage-panel.js"),
+        )),
+        "components/eviction-watch.js" => Some((
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../ui/components/eviction-watch.js"),
+        )),
+        "components/sync-battery.js" => Some((
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../ui/components/sync-battery.js"),
+        )),
+        "components/recent-events.js" => Some((
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../ui/components/recent-events.js"),
+        )),
+        "components/node-status.js" => Some((
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../ui/components/node-status.js"),
+        )),
+        "components/shared-canvas.js" => Some((
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../ui/components/shared-canvas.js"),
+        )),
+        "components/agent-prompt.js" => Some((
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../ui/components/agent-prompt.js"),
+        )),
+        "vendor/vue.global.prod.js" => Some((
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../ui/vendor/vue.global.prod.js"),
+        )),
+        "vendor/tweetnacl.min.js" => Some((
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../ui/vendor/tweetnacl.min.js"),
+        )),
+        _ => None,
+    }
+}
+
+/// `GET /ui/{path}` — serve one embedded dashboard asset.
+pub async fn ui_asset(
+    axum::extract::Path(path): axum::extract::Path<String>,
+) -> axum::response::Response {
+    match ui_asset_lookup(&path) {
+        Some((content_type, bytes)) => (
+            StatusCode::OK,
+            [
+                (header::CONTENT_TYPE, content_type),
+                (header::CACHE_CONTROL, "no-store"),
+            ],
+            bytes,
+        )
+            .into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
 }
 
 /// `GET /api/v1/` — JSON route index for API clients.
@@ -540,10 +636,36 @@ mod tests {
 
     #[test]
     fn status_page_is_self_contained() {
-        assert!(INDEX_HTML.contains("/api/v1/node"));
-        assert!(INDEX_HTML.contains("https://github.com/besoeasy/rabta"));
-        assert!(!INDEX_HTML.contains("<script src"));
-        assert!(!INDEX_HTML.contains("<link rel=\"stylesheet\""));
-        assert!(!INDEX_HTML.contains("fonts.googleapis"));
+        // No external origins: the page only uses assets served by this binary.
+        for needle in [
+            "https://unpkg.com",
+            "cdn.jsdelivr",
+            "cdnjs",
+            "fonts.googleapis",
+        ] {
+            assert!(
+                !INDEX_HTML.contains(needle),
+                "index must not reference {needle}"
+            );
+        }
+        assert!(INDEX_HTML.contains("/ui/vendor/vue.global.prod.js"));
+        assert!(INDEX_HTML.contains("/ui/vendor/tweetnacl.min.js"));
+        assert!(INDEX_HTML.contains("/ui/app.js"));
+        assert!(INDEX_HTML.contains("/ui/styles.css"));
+
+        // Every /ui/ reference in the page resolves to an embedded asset.
+        let mut checked = 0;
+        for part in INDEX_HTML.split("/ui/").skip(1) {
+            let path = part.split(['"', '\'', ')']).next().unwrap_or("");
+            if path.is_empty() || path.contains('<') {
+                continue;
+            }
+            assert!(
+                ui_asset_lookup(path).is_some(),
+                "missing embedded asset: /ui/{path}"
+            );
+            checked += 1;
+        }
+        assert!(checked >= 4);
     }
 }

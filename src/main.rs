@@ -185,6 +185,7 @@ pub(crate) fn router(state: AppState) -> Router {
     let node_id = state.identity.node_id_hex();
     Router::new()
         .route("/", get(api::misc::index))
+        .route("/ui/{*path}", get(api::misc::ui_asset))
         .route(routes::INDEX, get(api::misc::api_index))
         .route(routes::OPENAPI, get(api::openapi::serve))
         // Peer replication lives outside the public API prefix on purpose: it is

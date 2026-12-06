@@ -3,6 +3,7 @@ FROM rust:1-slim AS builder
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY src ./src
+COPY ui ./ui
 RUN cargo build --release
 
 # stage 2 — runtime

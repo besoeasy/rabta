@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="text-scale" content="scale">
+<title>Rabta</title>
+<meta name="description" content="A local-first relay for signed events and content-addressed blobs. Inspect what the node holds, what it syncs, and what it will evict next.">
+<meta name="application-name" content="Rabta">
+<meta name="theme-color" content="#08080c">
+<meta name="color-scheme" content="dark">
+<meta property="og:title" content="Rabta">
+<meta property="og:description" content="A local-first relay for signed events and content-addressed blobs.">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="Rabta">
+<meta name="twitter:description" content="A local-first relay for signed events and content-addressed blobs.">
+<meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large">
+<meta name="author" content="Aman Singh Katal">
+<meta name="keywords" content="Rabta, self-hosted relay, signed events, encrypted blobs, local-first sync, peer sync, event store, AI agent memory">
+<meta property="og:site_name" content="Rabta">
+<meta property="og:locale" content="en_US">
+<link rel="alternate" type="application/json" href="/api/v1/openapi.json" title="Rabta OpenAPI">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebSite",
+      "name": "Rabta",
+      "url": "https://rabta.space",
+      "description": "A local-first relay for signed events and content-addressed blobs."
+    },
+    {
+      "@type": "SoftwareApplication",
+      "name": "Rabta",
+      "applicationCategory": "DeveloperApplication",
+      "operatingSystem": "Linux, macOS, Windows",
+      "description": "Self-hosted relay for signed events and client-encrypted blobs with peer sync.",
+      "url": "https://rabta.space",
+      "codeRepository": "https://github.com/besoeasy/rabta",
+      "license": "https://www.apache.org/licenses/LICENSE-2.0",
+      "isAccessibleForFree": true,
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+      "author": {
+        "@type": "Person",
+        "name": "Aman Singh Katal",
+        "url": "https://besoeasy.com"
+      },
+      "sameAs": ["https://github.com/besoeasy/rabta"]
+    }
+  ]
+}
+</script>
+<link rel="stylesheet" href="/ui/styles.css">
+</head>
+<body>
+<div class="sweep" aria-hidden="true"></div>
+
+<div id="app">
+<main class="page" id="top">
+  <div class="dots" aria-hidden="true"></div>
+  <div class="spot" id="spot" aria-hidden="true"></div>
+
+  <section class="hero" aria-label="Overview">
+    <div class="hero-meta rise" style="--d:.05s">
+      <span class="hero-state">
+        <span class="ver" id="version" v-text="versionText"></span>
+      </span>
+    </div>
+    <div class="hero-main">
+      <h1 class="rise" style="--d:.12s">RABTA</h1>
+      <p class="sub rise" style="--d:.2s">Store. Sync. Verify.</p>
+      <p class="lede rise" style="--d:.24s">Signed events, encrypted blobs and peer sync in one binary. Try it live, or take the code and host your own.</p>
+      <div class="cta rise" style="--d:.28s">
+        <div class="cta-split">
+          <a class="go" href="#grid">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l4-1 11-11-3-3L5 16l-1 4z"/></svg>
+            Playground
+          </a>
+          <a class="src" href="https://github.com/besoeasy/rabta" target="_blank" rel="noopener noreferrer" aria-label="Rabta source on GitHub">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="8" r="2.5"/><path d="M6 8.5v7M18 10.5c0 3.5-3 4.5-9 5"/></svg>
+            Source
+          </a>
+        </div>
+      </div>
+    </div>
+    <div class="hero-foot rise" style="--d:.36s">
+      <svg class="trace" :class="{ 'is-ready': !!nodeId }" id="hero-trace" viewBox="0 0 400 2" preserveAspectRatio="none" aria-label="Node identity fingerprint" role="img">
+        <line class="trace-bg" x1="0" y1="1" x2="400" y2="1"/>
+        <line class="trace-draw" x1="0" y1="1" x2="400" y2="1"/>
+      </svg>
+      <div class="idrow">
+        <span class="k">Node</span>
+        <code id="hero-node-hash" :data-node-id="nodeId">
+          <template v-if="nodeChunks.length"><template v-for="(part, i) in nodeChunks" :key="i"><span class="hash-chunk" :class="{ 'hash-accent': i === 0 || i === 4 }">{{ part }}</span></template></template>
+          <template v-else>Loading node identity&hellip;</template>
+        </code>
+        <button class="cp" id="hero-node-copy" type="button" aria-label="Copy node ID" :disabled="!nodeId" @click="copyNodeId">{{ copyLabel }}</button>
+      </div>
+    </div>
+  </section>
+
+  <vitals-grid></vitals-grid>
+
+  <storage-panel></storage-panel>
+
+  <div class="bottom">
+    <eviction-watch></eviction-watch>
+    <sync-battery></sync-battery>
+  </div>
+
+  <recent-events></recent-events>
+
+  <node-status></node-status>
+
+  <shared-canvas></shared-canvas>
+
+  <agent-prompt></agent-prompt>
+</main>
+</div>
+
+<script src="/ui/vendor/vue.global.prod.js"></script>
+<script src="/ui/vendor/tweetnacl.min.js"></script>
+<script type="module" src="/ui/app.js"></script>
+</body>
+</html>
