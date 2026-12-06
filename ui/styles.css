@@ -250,7 +250,7 @@
   .bottom{display:grid;grid-template-columns:1fr 1.1fr;gap:24px;align-items:stretch}
 
   /* ---------- sections ---------- */
-  .sec{position:relative;padding:34px 0;margin-top:26px;border:0;border-radius:0;background:none;backdrop-filter:none;box-shadow:none;animation:fadeUp .9s cubic-bezier(.16,1,.3,1) both}
+  .sec{position:relative;padding:clamp(24px,3.4vw,44px) 0;margin-top:clamp(18px,2vw,30px);border:0;border-radius:0;background:none;backdrop-filter:none;box-shadow:none;animation:fadeUp .9s cubic-bezier(.16,1,.3,1) both}
   #storage{animation-delay:.08s}
   #events-section{animation-delay:.32s}
   .bottom .sec{animation-delay:.16s}
@@ -490,7 +490,7 @@
   }
   @media (max-width:640px){
     .con-main,.con-side{padding:16px}
-    .sec{padding:22px 18px;border-radius:18px;background:var(--card);border:1px solid var(--line)}
+    .sec{padding:clamp(18px,4.5vw,22px) 18px;border-radius:18px;background:var(--card);border:1px solid var(--line)}
     .agent-links{margin-left:0}
     .idrow{gap:8px;padding:6px 10px}
     .vitals-primary{grid-template-columns:1fr}
