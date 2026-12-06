@@ -1656,7 +1656,7 @@ encrypted blobs for files) before publishing.</span></pre>
       busy = true;
       try {
         const headers = etag ? { 'If-None-Match': etag } : {};
-        const response = await fetch('/api/v1/events?limit=8', { cache: 'no-store', headers });
+        const response = await fetch('/api/v1/events?limit=20', { cache: 'no-store', headers });
         if (response.status === 304) return;
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         etag = response.headers.get('etag') || etag;
