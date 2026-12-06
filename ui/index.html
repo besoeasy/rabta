@@ -85,13 +85,6 @@
         </div>
       </div>
     </div>
-    <div class="hero-foot rise" style="--d:.36s">
-      <div class="idrow">
-        <span class="k">node</span>
-        <code id="hero-node-hash" :data-node-id="nodeId" :title="nodeId"><template v-if="nodeId">{{ nodeShort }}</template><template v-else>Loading node identity&hellip;</template></code>
-        <button class="cp" id="hero-node-copy" type="button" aria-label="Copy node ID" :disabled="!nodeId" @click="copyNodeId">{{ copyLabel }}</button>
-      </div>
-    </div>
   </section>
 
   <vitals-grid></vitals-grid>
@@ -112,6 +105,14 @@
   <shared-canvas></shared-canvas>
 
   <agent-prompt></agent-prompt>
+
+  <footer class="page-foot">
+    <div class="idrow">
+      <span class="k">node</span>
+      <code id="hero-node-hash" :data-node-id="nodeId" :title="nodeId"><template v-if="nodeId">{{ nodeShort }}</template><template v-else>Loading node identity&hellip;</template></code>
+      <button class="cp" id="hero-node-copy" type="button" aria-label="Copy node ID" :disabled="!nodeId" @click="copyNodeId">{{ copyLabel }}</button>
+    </div>
+  </footer>
 </main>
 </div>
 
