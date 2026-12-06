@@ -7,6 +7,7 @@ const MIN_STEP = 2;
 const COLORS = ['#c7f36b', '#79d4c5', '#62d8f2', '#8cb4ff', '#b39bff', '#f28bd2', '#ff8a80', '#ffb86b', '#f5d76e', '#d5dae2'];
 const TTL = 86400;
 const MAX_HISTORY_PAGES = 1000;
+const MAX_STROKES = 25;
 const STORE_ID = 'rabta.color-grid.identity.v1';
 const REVISION_KEY = 'rabta.color-grid.revision.v1';
 
@@ -104,7 +105,7 @@ export default {
     const hint = computed(() => (!historyDone.value
       ? 'Loading the shared canvas…'
       : canSign
-        ? 'Draw with your mouse, pen, or finger. Strokes are signed and shared; the newest strokes win.'
+        ? 'Draw with your mouse, pen, or finger. Strokes are signed and shared; only the newest 25 are shown.'
         : 'Signing unavailable here — the shared canvas is read-only.'));
 
     const pickColor = (color) => {
@@ -200,6 +201,17 @@ export default {
         for (const [id, expiresAt] of seen) if (expiresAt <= time) seen.delete(id);
         return changed;
       };
+      /* Only the newest strokes stay on the board; older ones are dropped. */
+      const trimStrokes = () => {
+        while (strokes.size > MAX_STROKES) {
+          let oldest = null;
+          for (const stroke of strokes.values()) {
+            if (!oldest || compareEvents(stroke, oldest) < 0) oldest = stroke;
+          }
+          if (!oldest) return;
+          strokes.delete(oldest.id);
+        }
+      };
       const addEvent = (event) => {
         if (!event || typeof event.id !== 'string' || seen.has(event.id)) return false;
         const item = parseEvent(event);
@@ -208,7 +220,8 @@ export default {
         if (identity && item.owner === identity.owner) revision = Math.max(revision, item.rev);
         if (strokes.has(item.id)) return false;
         strokes.set(item.id, item);
-        return true;
+        trimStrokes();
+        return strokes.has(item.id);
       };
 
       const drawStroke = (target, stroke) => {
