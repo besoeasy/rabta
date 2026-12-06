@@ -464,7 +464,8 @@
 
   /* agent prompt */
   .agent-lede{margin:0 0 14px;max-width:80ch}
-  .agent-card{max-width:80ch;border:1px solid var(--line);border-radius:var(--r);background:var(--card);overflow:hidden}
+  .agent-card{max-width:80ch;border:1px solid var(--line);border-radius:var(--r);background:var(--card);overflow:hidden;transition:border-color .2s ease,box-shadow .2s ease}
+  .agent-card:hover{border-color:rgba(212,255,122,.32);box-shadow:0 0 0 1px rgba(212,255,122,.07),0 24px 70px -48px rgba(212,255,122,.5)}
   .agent-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;border-bottom:1px solid var(--line);background:rgba(255,255,255,.02)}
   .agent-tag{display:inline-flex;align-items:center;gap:7px;font-family:var(--mono);font-size:0.5625rem;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
   .agent-tag i{width:5px;height:5px;border-radius:50%;background:var(--accent);box-shadow:0 0 8px rgba(212,255,122,.6);flex:none}
