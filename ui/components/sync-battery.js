@@ -1,6 +1,6 @@
 import { computed, onMounted, onUnmounted, ref } from '../lib/vue.js';
 import { node } from '../lib/store.js';
-import { clamp, fmtRate, num } from '../lib/format.js';
+import { clamp, fmtRate } from '../lib/format.js';
 
 export default {
   name: 'sync-battery',
@@ -21,8 +21,6 @@ export default {
     const regenText = computed(() => (battery.value?.regen_per_sec != null
       ? `+${fmtRate(battery.value.regen_per_sec)}`
       : 'No battery reading yet'));
-    const storedText = computed(() => (battery.value && battery.value.max > 0 ? num(battery.value.remaining) : '—'));
-    const capacityText = computed(() => (battery.value && battery.value.max > 0 ? num(battery.value.max) : '—'));
 
     const measure = () => {
       if (!meter.value) return;
@@ -35,7 +33,7 @@ export default {
     });
     onUnmounted(() => window.removeEventListener('resize', measure));
 
-    return { meter, battery, pctText, readwrite, modeLabel, lit, regenText, storedText, capacityText };
+    return { meter, battery, pctText, readwrite, modeLabel, lit, regenText };
   },
   template: `
     <section class="sec" id="battery" aria-label="Sync battery">
@@ -50,10 +48,6 @@ export default {
         </div>
         <div id="bat-meter" ref="meter" aria-hidden="true"><i v-for="n in 20" :key="n" :class="{ on: n <= lit }"></i></div>
         <div class="regen">{{ regenText }}</div>
-        <div class="battery-stats">
-          <div class="bstat"><div class="k">stored</div><div class="v">{{ storedText }}</div></div>
-          <div class="bstat"><div class="k">capacity</div><div class="v">{{ capacityText }}</div></div>
-        </div>
       </div>
     </section>
   `,
