@@ -281,7 +281,7 @@ export default {
         const response = await fetch('/api/v1/events?' + params, { cache: 'no-store', headers });
         syncClock(response);
         const nextEtag = response.headers.get('etag');
-        if (response.status === 304) return { events: [], next_cursor: null };
+        if (response.status === 304) return { events: [], next_cursor: null, notModified: true };
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         if (!cursor) pageEtags.clear();
         if (nextEtag) pageEtags.set(key, nextEtag);
@@ -351,6 +351,7 @@ export default {
         if (document.hidden) { pollTimer = setTimeout(poll, 5000); return; }
         if (pollBusy) { pollTimer = setTimeout(poll, 1000); return; }
         pollBusy = true;
+        let notModified = false;
         try {
           let cursor = null;
           let pages = 0;
@@ -358,6 +359,7 @@ export default {
           let changed = false;
           do {
             const body = await fetchPage(cursor);
+            notModified = notModified || !!body.notModified;
             const events = Array.isArray(body.events) ? body.events : [];
             hasUnseen = events.some((event) => event && typeof event.id === 'string' && !seen.has(event.id));
             for (const event of events) changed = addEvent(event) || changed;
@@ -365,9 +367,12 @@ export default {
             pages++;
           } while (cursor && pages < 4);
           if (changed) render();
-        } catch { /* try again next tick */ }
+          // Unchanged board: back off from the 2s cadence instead of re-polling immediately.
+          pollTimer = setTimeout(poll, notModified && !changed ? 5000 : 2000);
+        } catch {
+          pollTimer = setTimeout(poll, 2000);
+        }
         pollBusy = false;
-        pollTimer = setTimeout(poll, 2000);
       };
 
       /* Freehand drawing: pointer press starts a stroke, movement appends points. */
@@ -451,7 +456,7 @@ export default {
 
     return {
       drawCanvas, draftCanvas, colorInput, widthInput,
-      colors: COLORS,
+      colors: COLORS, maxStrokes: MAX_STROKES,
       selectedColor, selectedWidth, strokeCount, artistCount, hint,
       pickColor, onColorInput, onWidthInput,
     };
@@ -477,7 +482,7 @@ export default {
         <canvas id="draw-canvas" ref="drawCanvas" width="1000" height="1000" role="img" aria-label="Shared drawing canvas, 1000 by 1000"></canvas>
         <canvas id="draft-canvas" ref="draftCanvas" width="1000" height="1000" aria-hidden="true"></canvas>
       </div>
-      <div class="board-meta"><span>1000&times;1000 canvas</span><span>strokes last up to 1 day</span></div>
+      <div class="board-meta"><span>1000&times;1000 canvas</span><span>latest {{ maxStrokes }} shown &middot; strokes last 1 day</span></div>
       <p class="game-hint">{{ hint }}</p>
       <p class="grid-back"><a href="#top">↑ Back to top</a></p>
     </section>
