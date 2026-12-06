@@ -463,15 +463,18 @@
   .events-empty{padding:18px 0;color:var(--muted)}
 
   /* agent prompt */
-  .agent-prompt{margin:0;padding:16px 18px;background:rgba(255,255,255,.025);border:1px solid var(--line);border-left:2px solid var(--accent);border-radius:var(--r-sm);font-size:0.71875rem;line-height:1.85;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ink);max-width:80ch}
+  .agent-lede{margin:0 0 14px;max-width:80ch}
+  .agent-card{max-width:80ch;border:1px solid var(--line);border-radius:var(--r);background:var(--card);overflow:hidden}
+  .agent-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;border-bottom:1px solid var(--line);background:rgba(255,255,255,.02)}
+  .agent-tag{display:inline-flex;align-items:center;gap:7px;font-family:var(--mono);font-size:0.5625rem;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
+  .agent-tag i{width:5px;height:5px;border-radius:50%;background:var(--accent);box-shadow:0 0 8px rgba(212,255,122,.6);flex:none}
+  .agent-prompt{margin:0;padding:16px 18px;background:transparent;font-size:0.71875rem;line-height:1.85;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ink)}
   .agent-prompt strong{font-weight:600}
-  .agent-head{display:flex;justify-content:space-between;gap:14px;align-items:flex-start;margin-bottom:14px;flex-wrap:wrap}
   .copy-button{font-family:var(--mono);font-size:0.5625rem;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--accent);cursor:pointer;padding:6px 11px;border:1px solid var(--line);border-radius:var(--r-pill);flex:none;background:var(--card);transition:background .15s,color .15s,border-color .15s,transform .15s}
   .copy-button:hover{background:var(--accent);color:#0a0a0a;border-color:transparent;transform:translateY(-1px)}
 
-  /* end of the agent section */
   .agent-foot{display:flex;align-items:center;justify-content:space-between;gap:14px 24px;flex-wrap:wrap;
-    margin-top:24px;padding-top:16px;border-top:1px solid var(--line);font-size:0.71875rem}
+    padding:12px 14px;border-top:1px solid var(--line);background:rgba(255,255,255,.02);font-size:0.71875rem}
   .agent-support{display:inline-flex;align-items:center;gap:10px;flex-wrap:wrap}
   .agent-support code{font-size:0.6875rem;overflow-wrap:anywhere;color:var(--blue)}
   .agent-links{display:inline-flex;gap:18px;flex-wrap:wrap;margin-left:auto}
@@ -674,34 +677,6 @@
     </section>
   </div>
 
-  <section class="sec" id="agent" aria-label="Agent prompt">
-    <div class="sec-head"><h2>Use Rabta with an AI agent</h2><span class="meta">prefilled prompt</span></div>
-    <div class="agent-head">
-      <div class="note" style="max-width:72ch">Copy this prompt into your AI agent. It is prefilled with this node&rsquo;s URL.</div>
-      <button class="copy-button" id="agent-prompt-copy" type="button">Copy</button>
-    </div>
-    <pre class="agent-prompt" id="agent-prompt">Use Rabta for this task. Read the project and API documentation at
-https://github.com/besoeasy/rabta.
-
-Use the Rabta node at <span id="agent-node-url">this node</span>. Follow the repository's instructions to create an identity, sign and publish
-events, query for updates, and attach encrypted blobs when needed. <span style="color:var(--amber)">Treat all
-data on this node as public. Never publish secrets or personal data in plain
-text;</span> if anything is sensitive, <span style="color:var(--accent)">encrypt it client-side inside `data` (and use
-encrypted blobs for files) before publishing.</span></pre>
-    <div class="agent-foot">
-      <span class="agent-support" id="donate-foot" hidden>
-        <span>Donate BTC</span>
-        <a id="donate" href="#" rel="noopener noreferrer"><code id="donate-addr"></code></a>
-        <button class="copy-button" id="donate-copy" type="button">Copy</button>
-      </span>
-      <span class="agent-links">
-        <a href="https://github.com/besoeasy/rabta/blob/main/api.md" target="_blank" rel="noopener noreferrer">API reference</a>
-        <a href="https://github.com/besoeasy/rabta" target="_blank" rel="noopener noreferrer">GitHub</a>
-        <a href="https://github.com/besoeasy/rabta/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">License</a>
-      </span>
-    </div>
-  </section>
-
   <section class="sec" id="events-section" aria-label="Recent events">
     <div class="sec-head"><h2>Recent events</h2><span class="limit"><select id="recent-limit" aria-label="Number of recent events to show" title="Number of recent events to show"><option value="10">10</option><option value="20" selected>20</option><option value="50">50</option></select><span class="meta" id="recent-count">&mdash;</span></span></div>
     <div class="table-wrap" tabindex="0" role="region" aria-label="Recent events table">
@@ -764,6 +739,37 @@ encrypted blobs for files) before publishing.</span></pre>
     <div class="board-meta"><span id="board-shape">1000&times;1000 canvas</span><span>strokes last up to 1 day</span></div>
     <p class="game-hint" id="grid-hint">Pick a color, then draw with your mouse, pen, or finger.</p>
     <p class="grid-back"><a href="#top">↑ Back to top</a></p>
+  </section>
+
+  <section class="sec agent-section" id="agent" aria-label="Agent prompt">
+    <div class="sec-head"><h2>Use Rabta with an AI agent</h2><span class="meta">prefilled prompt</span></div>
+    <p class="note agent-lede">Copy this prompt into your AI agent. It is prefilled with this node&rsquo;s URL.</p>
+    <div class="agent-card">
+      <div class="agent-bar">
+        <span class="agent-tag"><i aria-hidden="true"></i> prompt</span>
+        <button class="copy-button" id="agent-prompt-copy" type="button">Copy</button>
+      </div>
+      <pre class="agent-prompt" id="agent-prompt">Use Rabta for this task. Read the project and API documentation at
+https://github.com/besoeasy/rabta.
+
+Use the Rabta node at <span id="agent-node-url">this node</span>. Follow the repository's instructions to create an identity, sign and publish
+events, query for updates, and attach encrypted blobs when needed. <span style="color:var(--amber)">Treat all
+data on this node as public. Never publish secrets or personal data in plain
+text;</span> if anything is sensitive, <span style="color:var(--accent)">encrypt it client-side inside `data` (and use
+encrypted blobs for files) before publishing.</span></pre>
+      <div class="agent-foot">
+        <span class="agent-support" id="donate-foot" hidden>
+          <span>Donate BTC</span>
+          <a id="donate" href="#" rel="noopener noreferrer"><code id="donate-addr"></code></a>
+          <button class="copy-button" id="donate-copy" type="button">Copy</button>
+        </span>
+        <span class="agent-links">
+          <a href="https://github.com/besoeasy/rabta/blob/main/api.md" target="_blank" rel="noopener noreferrer">API reference</a>
+          <a href="https://github.com/besoeasy/rabta" target="_blank" rel="noopener noreferrer">GitHub</a>
+          <a href="https://github.com/besoeasy/rabta/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">License</a>
+        </span>
+      </div>
+    </div>
   </section>
 </main>
 
