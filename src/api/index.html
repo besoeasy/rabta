@@ -703,7 +703,7 @@ encrypted blobs for files) before publishing.</span></pre>
     <div class="sec-head"><h2>Recent events</h2><span class="limit"><select id="recent-limit" aria-label="Number of recent events to show" title="Number of recent events to show"><option value="10">10</option><option value="20" selected>20</option><option value="50">50</option></select><span class="meta" id="recent-count">&mdash;</span></span></div>
     <div class="table-wrap" tabindex="0" role="region" aria-label="Recent events table">
       <table class="event-table">
-        <thead><tr><th scope="col">Age</th><th scope="col">Expires</th><th scope="col">Event</th><th scope="col">Collection</th><th scope="col">Blobs</th><th scope="col">Size</th></tr></thead>
+        <thead><tr><th scope="col">Age</th><th scope="col">Expires</th><th scope="col">Event</th><th scope="col">Collection</th><th scope="col">Blobs</th><th scope="col" title="Envelope plus attached blobs">Size</th></tr></thead>
         <tbody id="recent-events"><tr><td class="events-empty" colspan="6">Loading recent events&hellip;</td></tr></tbody>
       </table>
     </div>
@@ -1663,6 +1663,41 @@ encrypted blobs for files) before publishing.</span></pre>
     const eventSize = (event) => {
       try { return new TextEncoder().encode(JSON.stringify(event)).length; } catch { return null; }
     };
+    // Size cells show the envelope first, then the total (envelope + live blobs)
+    // once /api/v1/events/{id}/size answers. Totals are cached briefly per event.
+    const SIZE_TTL = 60 * 1000;
+    const sizeCache = new Map();
+    const sizePending = new Map();
+    const applySize = (cell, entry) => {
+      cell.textContent = fmtBytes(entry.total);
+      const blobs = entry.total - entry.envelope;
+      cell.title = blobs > 0 ? `${fmtBytes(entry.envelope)} envelope + ${fmtBytes(blobs)} blobs` : 'envelope only';
+    };
+    const loadTotalSize = async (event, cell, envelopeSize) => {
+      if (typeof event.id !== 'string') return;
+      const cached = sizeCache.get(event.id);
+      if (cached && Date.now() - cached.at < SIZE_TTL) { applySize(cell, cached); return; }
+      let pending = sizePending.get(event.id);
+      if (!pending) {
+        pending = fetch(`/api/v1/events/${encodeURIComponent(event.id)}/size`, { cache: 'no-store' })
+          .then((response) => (response.ok ? response.json() : null))
+          .then((data) => {
+            if (!data || !Number.isFinite(Number(data.total_size))) return null;
+            const entry = {
+              total: Number(data.total_size),
+              envelope: Number.isFinite(Number(data.envelope_size)) ? Number(data.envelope_size) : envelopeSize,
+              at: Date.now(),
+            };
+            sizeCache.set(event.id, entry);
+            return entry;
+          })
+          .catch(() => null)
+          .finally(() => sizePending.delete(event.id));
+        sizePending.set(event.id, pending);
+      }
+      const entry = await pending;
+      if (entry && cell.isConnected) applySize(cell, entry);
+    };
     const loadRecent = async () => {
       if (busy || document.hidden) return;
       busy = true;
@@ -1716,7 +1751,9 @@ encrypted blobs for files) before publishing.</span></pre>
           const size = document.createElement('td');
           size.className = 'dim';
           size.dataset.label = 'Size';
-          size.textContent = fmtBytes(eventSize(event));
+          const envelopeSize = eventSize(event);
+          size.textContent = fmtBytes(envelopeSize);
+          loadTotalSize(event, size, envelopeSize);
           row.append(created, expires, id, collection, blobs, size);
           fragment.appendChild(row);
         }
