@@ -202,12 +202,16 @@ export default {
         return changed;
       };
       /* Only the newest strokes stay on the board; older ones are dropped. */
+      const oldestStroke = () => {
+        let oldest = null;
+        for (const stroke of strokes.values()) {
+          if (!oldest || compareEvents(stroke, oldest) < 0) oldest = stroke;
+        }
+        return oldest;
+      };
       const trimStrokes = () => {
         while (strokes.size > MAX_STROKES) {
-          let oldest = null;
-          for (const stroke of strokes.values()) {
-            if (!oldest || compareEvents(stroke, oldest) < 0) oldest = stroke;
-          }
+          const oldest = oldestStroke();
           if (!oldest) return;
           strokes.delete(oldest.id);
         }
@@ -295,6 +299,10 @@ export default {
             cursor = body.next_cursor || null;
             pages++;
             if (!cursor || pages >= MAX_HISTORY_PAGES) break;
+            // Pages are newest-first: once the board is full, older pages cannot change it.
+            const oldest = oldestStroke();
+            const pageFloor = events.length ? Number(events[events.length - 1].created_at) : null;
+            if (strokes.size >= MAX_STROKES && oldest && pageFloor != null && pageFloor < oldest.at) break;
           } while (true);
         } catch { /* keep what loaded */ }
         historyDone.value = true;
