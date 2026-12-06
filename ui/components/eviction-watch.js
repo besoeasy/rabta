@@ -1,6 +1,6 @@
 import { computed } from '../lib/vue.js';
 import { node } from '../lib/store.js';
-import { clamp, fmtBytes, fmtHours } from '../lib/format.js';
+import { clamp, fmtBytes, fmtCount, fmtHours, relativeTime } from '../lib/format.js';
 
 export default {
   name: 'eviction-watch',
@@ -11,16 +11,15 @@ export default {
     const evicting = computed(() => budget.value > 0 && used.value > budget.value);
     const candidates = computed(() => data.value.eviction?.candidates ?? {});
     const event = computed(() => candidates.value.largest_event ?? null);
-    const reclaimable = computed(() => candidates.value.reclaimable_bytes ?? 0);
     const ttlHours = computed(() => Number(event.value?.ttl_hours ?? 0));
     const remainingHours = computed(() => (event.value?.expires_at
       ? Math.max(0, Math.floor((event.value.expires_at - Date.now() / 1000) / 3600))
       : 0));
-    const ttlText = computed(() => (ttlHours.value > 0
-      ? `${fmtHours(ttlHours.value)} / ${fmtHours(remainingHours.value)} left`
-      : '—'));
+    const ttlText = computed(() => (ttlHours.value > 0 ? fmtHours(ttlHours.value) : '—'));
+    const remainingText = computed(() => (event.value?.expires_at ? fmtHours(remainingHours.value) : '—'));
     const ttlBar = computed(() => `${ttlHours.value > 0 ? clamp(remainingHours.value / ttlHours.value * 100) : 0}%`);
     const expiresText = computed(() => (event.value?.expires_at ? fmtHours(remainingHours.value) : '—'));
+    const createdText = computed(() => (event.value?.created_at ? relativeTime(event.value.created_at) : '—'));
     const weightText = computed(() => (event.value?.weight != null
       ? Number(event.value.weight).toLocaleString('en-US')
       : null));
@@ -29,9 +28,21 @@ export default {
       : 'Event —'));
     const eventHref = computed(() => (event.value?.id ? `/api/v1/events/${encodeURIComponent(event.value.id)}` : '#'));
     const stateText = computed(() => (evicting.value ? 'Storage pressure active' : 'No storage pressure'));
+    const envelopeBytes = computed(() => Number(event.value?.envelope_bytes ?? 0));
+    const blobBytes = computed(() => Number(event.value?.blob_bytes ?? 0));
+    const reclaimBytes = computed(() => Number(event.value?.reclaimable_bytes ?? 0));
+    const splitBytes = computed(() => envelopeBytes.value + blobBytes.value);
+    const reclaimText = computed(() => (reclaimBytes.value > 0 ? fmtBytes(reclaimBytes.value) : '—'));
+    const envelopeText = computed(() => fmtBytes(envelopeBytes.value));
+    const blobText = computed(() => fmtBytes(blobBytes.value));
+    const envelopeShare = computed(() => (splitBytes.value > 0 ? `${envelopeBytes.value / splitBytes.value * 100}%` : '0%'));
+    const blobShare = computed(() => (splitBytes.value > 0 ? `${blobBytes.value / splitBytes.value * 100}%` : '0%'));
+    const candidateCountText = computed(() => fmtCount(candidates.value.events ?? 0));
+    const totalReclaimText = computed(() => fmtBytes(candidates.value.reclaimable_bytes ?? 0));
     return {
-      evicting, event, ttlText, ttlBar, expiresText, weightText, shortId, eventHref, stateText,
-      reclaimableText: computed(() => (reclaimable.value > 0 ? fmtBytes(reclaimable.value) : '—')),
+      evicting, event, stateText, ttlText, remainingText, ttlBar, expiresText, createdText,
+      weightText, shortId, eventHref, reclaimText, envelopeText, blobText,
+      envelopeShare, blobShare, candidateCountText, totalReclaimText,
     };
   },
   template: `
@@ -47,19 +58,31 @@ export default {
             <a class="candidate-link" :href="eventHref" target="_blank" rel="noopener noreferrer" :title="event.id">{{ shortId }}</a>
             <span class="ev-coll">{{ event.collection || '—' }}</span>
           </div>
-          <div class="ev-reclaim">{{ reclaimableText }} <small>reclaimable</small></div>
+          <div class="ev-meta">created {{ createdText }}</div>
         </div>
         <div class="ev-meters">
           <div class="ev-meter">
-            <div class="ev-top"><span class="k">ttl / remaining</span><b>{{ ttlText }}</b></div>
+            <div class="ev-top"><span class="k">ttl / remaining</span></div>
+            <b class="ev-value">{{ remainingText }} <small>left</small></b>
             <div class="ev-strip" aria-hidden="true"><span class="ev-fill" :style="{ width: ttlBar }"><i class="ev-shimmer"></i></span></div>
-            <span class="ev-sub">expires in {{ expiresText }}</span>
+            <div class="ev-sub"><span>of {{ ttlText }} ttl</span><span>expires in {{ expiresText }}</span></div>
           </div>
           <div class="ev-meter">
-            <div class="ev-top"><span class="k">eviction weight</span><b><template v-if="weightText != null">{{ weightText }} <small>B&middot;h</small></template><template v-else>&mdash;</template></b></div>
-            <div class="ev-strip ev-eq" aria-hidden="true"><i v-for="n in 12" :key="n"></i></div>
-            <span class="ev-sub">highest weight &middot; removed first</span>
+            <div class="ev-top"><span class="k">eviction weight</span></div>
+            <b class="ev-value"><template v-if="weightText != null">{{ weightText }} <small>B&middot;h</small></template><template v-else>&mdash;</template></b>
+            <div class="ev-formula" aria-hidden="true"><span class="ev-chip">{{ reclaimText }}</span><span class="ev-op">&times;</span><span class="ev-chip">{{ ttlText }}</span></div>
+            <div class="ev-sub"><span>highest weight</span><span>removed first</span></div>
           </div>
+          <div class="ev-meter">
+            <div class="ev-top"><span class="k">reclaimable</span></div>
+            <b class="ev-value is-accent">{{ reclaimText }}</b>
+            <div class="ev-split" aria-hidden="true"><span class="env" :style="{ width: envelopeShare }"></span><span class="blob" :style="{ width: blobShare }"></span></div>
+            <div class="ev-sub"><span>envelope {{ envelopeText }}</span><span>blobs {{ blobText }}</span></div>
+          </div>
+        </div>
+        <div class="ev-foot">
+          <span>{{ candidateCountText }} candidates &middot; {{ totalReclaimText }} reclaimable in total</span>
+          <span>ranked by weight</span>
         </div>
       </div>
       <div v-else><div class="note">No eligible event candidates right now.</div></div>
