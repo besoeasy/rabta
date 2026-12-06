@@ -86,16 +86,9 @@
       </div>
     </div>
     <div class="hero-foot rise" style="--d:.36s">
-      <svg class="trace" :class="{ 'is-ready': !!nodeId }" id="hero-trace" viewBox="0 0 400 2" preserveAspectRatio="none" aria-label="Node identity fingerprint" role="img">
-        <line class="trace-bg" x1="0" y1="1" x2="400" y2="1"/>
-        <line class="trace-draw" x1="0" y1="1" x2="400" y2="1"/>
-      </svg>
       <div class="idrow">
-        <span class="k">Node</span>
-        <code id="hero-node-hash" :data-node-id="nodeId">
-          <template v-if="nodeChunks.length"><template v-for="(part, i) in nodeChunks" :key="i"><span class="hash-chunk" :class="{ 'hash-accent': i === 0 || i === 4 }">{{ part }}</span></template></template>
-          <template v-else>Loading node identity&hellip;</template>
-        </code>
+        <span class="k">node</span>
+        <code id="hero-node-hash" :data-node-id="nodeId" :title="nodeId"><template v-if="nodeId">{{ nodeShort }}</template><template v-else>Loading node identity&hellip;</template></code>
         <button class="cp" id="hero-node-copy" type="button" aria-label="Copy node ID" :disabled="!nodeId" @click="copyNodeId">{{ copyLabel }}</button>
       </div>
     </div>

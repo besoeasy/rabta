@@ -16,7 +16,7 @@ const App = {
     startNodePolling();
     const versionText = computed(() => (node.data?.version ? 'v' + node.data.version : 'v…'));
     const nodeId = computed(() => (typeof node.data?.node_id === 'string' ? node.data.node_id : ''));
-    const nodeChunks = computed(() => (nodeId.value ? nodeId.value.match(/.{1,8}/g) : []));
+    const nodeShort = computed(() => (nodeId.value ? `${nodeId.value.slice(0, 8)}…${nodeId.value.slice(-6)}` : ''));
     const copyLabel = ref('Copy');
     let copyTimer = 0;
     const copyNodeId = async () => {
@@ -26,7 +26,7 @@ const App = {
       clearTimeout(copyTimer);
       copyTimer = setTimeout(() => { copyLabel.value = 'Copy'; }, 1400);
     };
-    return { versionText, nodeId, nodeChunks, copyLabel, copyNodeId };
+    return { versionText, nodeId, nodeShort, copyLabel, copyNodeId };
   },
 };
 
