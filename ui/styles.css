@@ -109,22 +109,27 @@
   @keyframes fadeUp{from{opacity:0;transform:translateY(22px)}to{opacity:1;transform:none}}
 
   /* ---------- vitals ---------- */
-  .vitals{position:relative;z-index:1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;margin:10px 0 0}
+  .vitals{position:relative;z-index:1;margin:10px 0 0;display:flex;flex-direction:column}
+  .vitals-primary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
   .vital{position:relative;overflow:visible;padding:2px 26px 16px 0;border:0;border-radius:0;background:none;backdrop-filter:none;animation:fadeUp .9s cubic-bezier(.16,1,.3,1) both;animation-delay:var(--d,0s)}
   .vital + .vital{border-left:1px solid var(--line);padding-left:26px}
   .vital .k{display:block;font-family:var(--mono);font-size:0.59375rem;letter-spacing:.18em;text-transform:uppercase;color:var(--muted)}
-  .vital b{display:block;font-size:clamp(34px,4.2vw,56px);line-height:.95;font-weight:650;letter-spacing:-.065em;margin-top:14px;font-variant-numeric:tabular-nums slashed-zero;
+  .vital b{display:block;font-size:clamp(28px,3.4vw,44px);line-height:.95;font-weight:650;letter-spacing:-.06em;margin-top:14px;font-variant-numeric:tabular-nums slashed-zero;
     background:linear-gradient(100deg,var(--ink) 20%,var(--accent) 60%,var(--blue) 100%);background-size:220% 100%;
     -webkit-background-clip:text;background-clip:text;color:transparent;animation:shine 9s ease-in-out infinite;filter:drop-shadow(0 0 18px rgba(212,255,122,.12))}
   .vital:nth-child(2) b{animation-delay:-2s}
   .vital:nth-child(3) b{animation-delay:-4s}
-  .vital:nth-child(4) b{animation-delay:-6s}
-  .vital:nth-child(n+4) b{animation:none}
   .vital small{display:block;font-family:var(--mono);font-size:0.625rem;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-top:9px;font-variant-numeric:tabular-nums}
   .vital::after{content:"";position:absolute;left:0;right:26px;bottom:0;height:1px;background:linear-gradient(90deg,transparent,var(--accent),transparent);opacity:.4;animation:vitalSweep 4.5s ease-in-out infinite}
   .vital + .vital::after{left:26px}
   .vital:nth-child(2n)::after{animation-delay:1.2s;background:linear-gradient(90deg,transparent,var(--blue),transparent)}
   .vital:nth-child(3n)::after{animation-delay:2.1s}
+  .vital-bar{height:3px;max-width:220px;margin-top:10px;border-radius:var(--r-pill);background:rgba(255,255,255,.08);overflow:hidden}
+  .vital-bar i{display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,var(--accent),var(--blue));transition:width .7s ease}
+  .vitals-ops{display:flex;flex-wrap:wrap;gap:6px 0;margin-top:14px;padding-top:12px;border-top:1px solid var(--line);font-family:var(--mono);font-size:0.5625rem;letter-spacing:.1em;color:var(--muted)}
+  .vitals-ops span{padding:0 14px;border-left:1px solid var(--line2)}
+  .vitals-ops span:first-child{padding-left:0;border-left:0}
+  .vitals-ops em{font-style:normal;text-transform:uppercase;color:rgba(245,245,247,.38)}
   @keyframes vitalSweep{0%,100%{transform:translateX(-60%);opacity:0}45%{opacity:.5}55%{opacity:.5}100%{transform:translateX(60%);opacity:0}}
 
   /* ---------- console ---------- */
@@ -448,7 +453,6 @@
     .con-body{grid-template-columns:1fr}
     .con-main{border-right:0;border-bottom:1px solid var(--line)}
     .bottom{grid-template-columns:1fr;gap:20px}
-    .vitals{grid-template-columns:repeat(2,minmax(0,1fr))}
     .status-grid{grid-template-columns:1fr}
     .status-block{padding:10px 0}
     .status-block + .status-block{border-left:0;border-top:1px solid var(--line);padding-left:0}
@@ -475,16 +479,17 @@
     .idrow .k{grid-row:1;grid-column:1}
     .idrow .cp{grid-row:1;grid-column:2;justify-self:end}
     .idrow code{grid-row:2;grid-column:1 / -1}
-    .vitals{grid-template-columns:1fr 1fr;gap:10px 0}
-    .vital{padding:2px 14px 14px 0}
-    .vital + .vital{padding-left:14px}
+    .vitals-primary{grid-template-columns:1fr}
+    .vital{padding:14px 0}
+    .vital:first-child{padding-top:2px}
+    .vital + .vital{border-left:0;border-top:1px solid var(--line);padding-left:0}
     .vital b{font-size:clamp(26px,8vw,38px)}
+    .vital-bar{max-width:none}
+    .vitals-ops span{padding:0 10px}
   }
   @media (max-width:480px){
     #bat-meter{grid-template-columns:repeat(12,minmax(0,1fr));height:30px}
     #bat-meter i:nth-child(n+13){display:none}
-    .vitals{grid-template-columns:1fr}
-    .vital + .vital{border-left:0;border-top:1px solid var(--line);padding-left:0;padding-top:14px}
   }
   @media (pointer:coarse){
     .copy-button,.idrow .cp{min-height:32px;padding:8px 12px}

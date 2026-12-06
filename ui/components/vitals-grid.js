@@ -1,6 +1,6 @@
 import { computed } from '../lib/vue.js';
 import { node } from '../lib/store.js';
-import { fmtBytes, fmtCount, fmtRate, fmtUptime, sweepAge } from '../lib/format.js';
+import { clamp, fmtBytes, fmtCount, fmtRate, fmtShare, fmtUptime, sweepAge } from '../lib/format.js';
 import { useCountUp } from '../lib/motion.js';
 
 export default {
@@ -9,6 +9,7 @@ export default {
     const events = computed(() => node.data?.events?.live ?? 0);
     const blobs = computed(() => node.data?.blobs?.live ?? 0);
     const storage = computed(() => node.data?.storage?.used_bytes ?? 0);
+    const budget = computed(() => node.data?.storage?.store_bytes ?? 0);
     const eventsText = useCountUp(events, (v) => fmtCount(Math.round(v)));
     const blobsText = useCountUp(blobs, (v) => fmtCount(Math.round(v)));
     const storageText = useCountUp(storage, (v) => fmtBytes(Math.round(v)));
@@ -22,20 +23,33 @@ export default {
       const age = at ? Math.max(0, Math.floor(Date.now() / 1000 - at)) : null;
       return age == null ? 'No sweep yet' : sweepAge(age).replace(/^Swept /, '');
     });
-    const storageSub = computed(() => {
-      const budget = node.data?.storage?.store_bytes ?? 0;
-      return budget > 0 ? `of ${fmtBytes(budget)}` : 'no budget';
+    const eventsSub = computed(() => `retained · ${fmtBytes(node.data?.events?.bytes ?? 0)}`);
+    const blobsSub = computed(() => {
+      const unclaimed = node.data?.blobs?.unclaimed ?? 0;
+      const claimed = Math.max(0, (node.data?.blobs?.live ?? 0) - unclaimed);
+      return `claimed ${fmtCount(claimed)} · unclaimed ${fmtCount(unclaimed)}`;
     });
-    return { eventsText, blobsText, storageText, uptime, regen, sweep, storageSub };
+    const storageSub = computed(() => (budget.value > 0
+      ? `of ${fmtBytes(budget.value)} · ${fmtShare(storage.value, budget.value)}`
+      : 'no budget'));
+    const storagePct = computed(() => (budget.value > 0 ? clamp(storage.value / budget.value * 100) : 0));
+    return {
+      eventsText, blobsText, storageText, uptime, regen, sweep,
+      eventsSub, blobsSub, storageSub, storagePct,
+    };
   },
   template: `
     <div class="vitals" role="group" aria-label="Node vitals">
-      <div class="vital" style="--d:.4s"><span class="k">live events</span><b>{{ eventsText }}</b><small>retained</small></div>
-      <div class="vital" style="--d:.46s"><span class="k">blobs</span><b>{{ blobsText }}</b><small>stored</small></div>
-      <div class="vital" style="--d:.52s"><span class="k">storage</span><b>{{ storageText }}</b><small>{{ storageSub }}</small></div>
-      <div class="vital" style="--d:.58s"><span class="k">uptime</span><b>{{ uptime }}</b><small>since start</small></div>
-      <div class="vital" style="--d:.64s"><span class="k">regen</span><b>{{ regen }}</b><small>units / sec</small></div>
-      <div class="vital" style="--d:.7s"><span class="k">last sweep</span><b>{{ sweep }}</b><small>reaper pass</small></div>
+      <div class="vitals-primary">
+        <div class="vital" style="--d:.4s"><span class="k">live events</span><b>{{ eventsText }}</b><small>{{ eventsSub }}</small></div>
+        <div class="vital" style="--d:.46s"><span class="k">blobs</span><b>{{ blobsText }}</b><small>{{ blobsSub }}</small></div>
+        <div class="vital" style="--d:.52s"><span class="k">storage</span><b>{{ storageText }}</b><small>{{ storageSub }}</small><div class="vital-bar" aria-hidden="true"><i :style="{ width: storagePct + '%' }"></i></div></div>
+      </div>
+      <div class="vitals-ops">
+        <span><em>uptime</em>&nbsp;{{ uptime }}</span>
+        <span><em>regen</em>&nbsp;{{ regen }}</span>
+        <span><em>last sweep</em>&nbsp;{{ sweep }}</span>
+      </div>
     </div>
   `,
 };
