@@ -134,6 +134,7 @@ export default {
       </div>
       <div class="table-wrap" tabindex="0" role="region" aria-label="Recent events table">
         <table class="event-table">
+          <caption class="sr-only">Recent events on this node</caption>
           <thead><tr><th scope="col">Age</th><th scope="col">Expires</th><th scope="col">Event</th><th scope="col">Collection</th><th scope="col">Blobs</th><th scope="col" title="Envelope plus attached blobs">Size</th></tr></thead>
           <tbody>
             <tr v-if="!events.length">
