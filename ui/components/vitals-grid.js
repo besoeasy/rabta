@@ -1,7 +1,7 @@
 import { computed } from '../lib/vue.js';
 import { node } from '../lib/store.js';
 import { clamp, fmtBytes, fmtCount, fmtRate, fmtShare, fmtUptime, sweepAge } from '../lib/format.js';
-import { useCountUp } from '../lib/motion.js';
+import { useCountUp, useTrend } from '../lib/motion.js';
 
 export default {
   name: 'vitals-grid',
@@ -13,6 +13,9 @@ export default {
     const eventsText = useCountUp(events, (v) => fmtCount(Math.round(v)));
     const blobsText = useCountUp(blobs, (v) => fmtCount(Math.round(v)));
     const storageText = useCountUp(storage, (v) => fmtBytes(Math.round(v)));
+    const eventsTrend = useTrend(events);
+    const blobsTrend = useTrend(blobs);
+    const storageTrend = useTrend(storage);
     const uptime = computed(() => fmtUptime(node.data?.uptime_s));
     const regen = computed(() => {
       const rate = node.data?.limits?.battery?.regen_per_sec;
@@ -36,14 +39,15 @@ export default {
     return {
       eventsText, blobsText, storageText, uptime, regen, sweep,
       eventsSub, blobsSub, storageSub, storagePct,
+      eventsTrend, blobsTrend, storageTrend,
     };
   },
   template: `
     <div class="vitals" role="group" aria-label="Node vitals">
       <div class="vitals-primary">
-        <div class="vital" style="--d:.4s"><span class="k">live events</span><b>{{ eventsText }}</b><small>{{ eventsSub }}</small></div>
-        <div class="vital" style="--d:.46s"><span class="k">blobs</span><b>{{ blobsText }}</b><small>{{ blobsSub }}</small></div>
-        <div class="vital" style="--d:.52s"><span class="k">storage</span><b>{{ storageText }}</b><small>{{ storageSub }}</small><div class="vital-bar" aria-hidden="true"><i :style="{ width: storagePct + '%' }"></i></div></div>
+        <div class="vital" style="--d:.4s"><span class="k">live events<i v-if="eventsTrend" class="trend" :class="eventsTrend > 0 ? 'up' : 'down'" :title="eventsTrend > 0 ? 'up since last poll' : 'down since last poll'" aria-hidden="true">{{ eventsTrend > 0 ? '↑' : '↓' }}</i></span><b>{{ eventsText }}</b><small>{{ eventsSub }}</small></div>
+        <div class="vital" style="--d:.46s"><span class="k">blobs<i v-if="blobsTrend" class="trend" :class="blobsTrend > 0 ? 'up' : 'down'" :title="blobsTrend > 0 ? 'up since last poll' : 'down since last poll'" aria-hidden="true">{{ blobsTrend > 0 ? '↑' : '↓' }}</i></span><b>{{ blobsText }}</b><small>{{ blobsSub }}</small></div>
+        <div class="vital" style="--d:.52s"><span class="k">storage<i v-if="storageTrend" class="trend" :class="storageTrend > 0 ? 'up' : 'down'" :title="storageTrend > 0 ? 'up since last poll' : 'down since last poll'" aria-hidden="true">{{ storageTrend > 0 ? '↑' : '↓' }}</i></span><b>{{ storageText }}</b><small>{{ storageSub }}</small><div class="vital-bar" aria-hidden="true"><i :style="{ width: storagePct + '%' }"></i></div></div>
       </div>
       <div class="vitals-ops">
         <span><em>uptime</em>&nbsp;{{ uptime }}</span>
