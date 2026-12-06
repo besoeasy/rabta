@@ -92,6 +92,10 @@ fn ui_asset_lookup(path: &str) -> Option<(&'static str, &'static [u8])> {
             "text/javascript; charset=utf-8",
             include_bytes!("../../ui/components/node-status.js"),
         )),
+        "components/protocol-strip.js" => Some((
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../ui/components/protocol-strip.js"),
+        )),
         "components/shared-canvas.js" => Some((
             "text/javascript; charset=utf-8",
             include_bytes!("../../ui/components/shared-canvas.js"),
