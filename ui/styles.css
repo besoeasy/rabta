@@ -227,41 +227,12 @@
   .board-meta{display:flex;justify-content:space-between;gap:12px;margin-top:10px;font-family:var(--mono);font-size:0.59375rem;letter-spacing:.06em;color:var(--muted);flex-wrap:wrap}
   .game-hint{margin-top:6px;font-size:0.6875rem;line-height:1.6;color:var(--muted)}
 
-  /* right column of console */
-  #battery{display:flex;flex-direction:column}
-  #battery .battery{flex:1}
-  .battery{display:flex;flex-direction:column}
-  .battery-top{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap}
-  .battery .pct{font-size:2.375rem;line-height:1;font-weight:600;letter-spacing:-.05em;font-variant-numeric:tabular-nums slashed-zero}
-  .battery .mode{font-family:var(--mono);font-size:0.5625rem;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--blue);border:1px solid currentColor;border-radius:var(--r-pill);padding:4px 8px;margin-bottom:2px}
-  .battery .mode.on{color:var(--green)}
-  .battery.low .mode{color:var(--amber)}
-  .battery .regen{font-size:0.6875rem;color:var(--muted);margin-top:9px;font-variant-numeric:tabular-nums}
-  #bat-meter{display:grid;grid-template-columns:repeat(20,minmax(0,1fr));gap:3px;height:36px;margin-top:16px}
-  #bat-meter i{display:block;height:100%;border-radius:3px;background:rgba(74,222,128,.12);transition:background-color .35s ease}
-  #bat-meter i.on{background:linear-gradient(180deg,var(--green),var(--accent));box-shadow:0 0 10px rgba(212,255,122,.35);animation:cellPulse 2.6s ease-in-out infinite}
-  #bat-meter i:nth-child(3n).on{animation-delay:.25s}
-  #bat-meter i:nth-child(4n).on{animation-delay:.5s}
-  #bat-meter i:nth-child(5n).on{animation-delay:.75s}
-  @keyframes cellPulse{0%,100%{opacity:1}50%{opacity:.62}}
-  .battery.low #bat-meter i{background:rgba(245,166,35,.12)}
-  .battery.low #bat-meter i.on{background:var(--amber);box-shadow:0 0 10px rgba(245,166,35,.35)}
-  .battery-stats{display:grid;grid-template-columns:1fr 1fr;margin-top:auto;padding-top:16px;border-top:1px solid var(--line2)}
-  .bstat{min-width:0;padding:0 16px;border-left:1px solid var(--line2)}
-  .bstat:first-child{padding-left:0;border-left:0}
-  .bstat .k{font-family:var(--mono);font-size:0.5625rem;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin-bottom:6px}
-  .bstat .v{font-size:0.9375rem;font-weight:600;letter-spacing:-.01em;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-
-  .bottom{display:grid;grid-template-columns:1fr 1.1fr;gap:24px;align-items:stretch}
-
   /* ---------- sections ---------- */
   .sec{position:relative;padding:clamp(24px,3.4vw,44px) 0;margin-top:clamp(18px,2vw,30px);border:0;border-radius:0;background:none;backdrop-filter:none;box-shadow:none;animation:fadeUp .9s cubic-bezier(.16,1,.3,1) both}
   #storage{animation-delay:.08s}
   #events-section{animation-delay:.32s}
-  .bottom .sec{animation-delay:.16s}
   #agent{animation-delay:.24s}
   .grid-section{animation-delay:.48s}
-  .bottom{margin-top:0}
   .sec-head{display:flex;align-items:baseline;justify-content:space-between;gap:16px;margin-bottom:20px;flex-wrap:wrap;border-top:0;padding-top:0}
   .sec-head h2{display:inline-flex;align-items:center;gap:9px;font-size:0.875rem;font-weight:600;letter-spacing:.02em}
   .sec-head h2::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--accent);box-shadow:0 0 10px rgba(212,255,122,.6);flex:none}
@@ -475,7 +446,6 @@
   @media (max-width:900px){
     .con-body{grid-template-columns:1fr}
     .con-main{border-right:0;border-bottom:1px solid var(--line)}
-    .bottom{grid-template-columns:1fr;gap:20px}
     .status-grid{grid-template-columns:1fr}
     .status-block{padding:10px 0}
     .status-block + .status-block{border-left:0;border-top:1px solid var(--line);padding-left:0}
@@ -505,10 +475,6 @@
     .vital b{font-size:clamp(26px,8vw,38px)}
     .vital-bar{max-width:none}
     .vitals-ops span{padding:0 10px}
-  }
-  @media (max-width:480px){
-    #bat-meter{grid-template-columns:repeat(12,minmax(0,1fr));height:30px}
-    #bat-meter i:nth-child(n+13){display:none}
   }
   @media (pointer:coarse){
     .copy-button,.idrow .cp{min-height:32px;padding:8px 12px}
