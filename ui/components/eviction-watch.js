@@ -20,6 +20,7 @@ export default {
       ? `${fmtHours(ttlHours.value)} / ${fmtHours(remainingHours.value)} left`
       : '—'));
     const ttlBar = computed(() => `${ttlHours.value > 0 ? clamp(remainingHours.value / ttlHours.value * 100) : 0}%`);
+    const expiresText = computed(() => (event.value?.expires_at ? fmtHours(remainingHours.value) : '—'));
     const weightText = computed(() => (event.value?.weight != null
       ? Number(event.value.weight).toLocaleString('en-US')
       : null));
@@ -29,7 +30,7 @@ export default {
     const eventHref = computed(() => (event.value?.id ? `/api/v1/events/${encodeURIComponent(event.value.id)}` : '#'));
     const stateText = computed(() => (evicting.value ? 'Storage pressure active' : 'No storage pressure'));
     return {
-      evicting, event, reclaimable, ttlText, ttlBar, weightText, shortId, eventHref, stateText,
+      evicting, event, ttlText, ttlBar, expiresText, weightText, shortId, eventHref, stateText,
       reclaimableText: computed(() => (reclaimable.value > 0 ? fmtBytes(reclaimable.value) : '—')),
     };
   },
@@ -39,29 +40,26 @@ export default {
         <h2>Eviction watch</h2>
         <span class="ev-state" :class="{ 'is-active': evicting }"><i aria-hidden="true"></i><span :style="{ color: evicting ? 'var(--amber)' : 'var(--green)' }">{{ stateText }}</span></span>
       </div>
-      <div v-if="event">
-        <div class="ev-rows">
-          <div class="ev-row">
-            <div class="ev-top">
-              <span class="k">next event</span>
-              <span class="ev-idwrap">
-                <a class="candidate-link" :href="eventHref" target="_blank" rel="noopener noreferrer" :title="event.id">{{ shortId }}</a>
-                <span class="ev-coll">{{ event.collection || '—' }}</span>
-              </span>
-            </div>
-            <div class="ev-strip" aria-hidden="true"><span class="ev-march"></span></div>
+      <div v-if="event" class="ev-focus">
+        <div class="ev-id">
+          <span class="k">next to evict</span>
+          <div class="ev-name">
+            <a class="candidate-link" :href="eventHref" target="_blank" rel="noopener noreferrer" :title="event.id">{{ shortId }}</a>
+            <span class="ev-coll">{{ event.collection || '—' }}</span>
           </div>
-          <div class="ev-row">
+          <div class="ev-reclaim">{{ reclaimableText }} <small>reclaimable</small></div>
+        </div>
+        <div class="ev-meters">
+          <div class="ev-meter">
             <div class="ev-top"><span class="k">ttl / remaining</span><b>{{ ttlText }}</b></div>
             <div class="ev-strip" aria-hidden="true"><span class="ev-fill" :style="{ width: ttlBar }"><i class="ev-shimmer"></i></span></div>
+            <span class="ev-sub">expires in {{ expiresText }}</span>
           </div>
-          <div class="ev-row">
+          <div class="ev-meter">
             <div class="ev-top"><span class="k">eviction weight</span><b><template v-if="weightText != null">{{ weightText }} <small>B&middot;h</small></template><template v-else>&mdash;</template></b></div>
-            <div class="ev-strip ev-eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+            <div class="ev-strip ev-eq" aria-hidden="true"><i v-for="n in 12" :key="n"></i></div>
+            <span class="ev-sub">highest weight &middot; removed first</span>
           </div>
-        </div>
-        <div class="ev-foot">
-          <span><b>{{ reclaimableText }}</b> reclaimable</span>
         </div>
       </div>
       <div v-else><div class="note">No eligible event candidates right now.</div></div>
