@@ -1,6 +1,6 @@
 import { computed } from '../lib/vue.js';
 import { node } from '../lib/store.js';
-import { clamp, fmtCount, hostOf, num, originOf, syncAge } from '../lib/format.js';
+import { clamp, fmtCount, fmtRate, hostOf, num, originOf, syncAge } from '../lib/format.js';
 
 export default {
   name: 'node-status',
@@ -38,15 +38,18 @@ export default {
       if (peers.value.length) return syncAge(Math.max(...peers.value.map((peer) => peer.last_success_at || 0))).toLowerCase();
       return 'no peers connected';
     });
-    const peerDetail = computed(() => {
-      if (erroredPeers.value.length) return erroredPeers.value[0].last_error || 'no error detail';
-      return peers.value.length ? 'all peers reachable' : '';
-    });
     const configuredPeers = computed(() => (Array.isArray(data.value.sync) ? data.value.sync.length : 0));
-    const peerIssues = computed(() => peers.value.filter((peer) => peer.errored).length);
-    const peerSummary = computed(() => (configuredPeers.value
-      ? `${configuredPeers.value} configured · ${peerIssues.value} with recent errors`
-      : 'No peers configured'));
+    const peerStateText = computed(() => (peers.value.length
+      ? peerLine.value
+      : configuredPeers.value ? 'No peer connected yet' : 'No peers configured'));
+    const peerStateDetail = computed(() => {
+      if (erroredPeers.value.length) return erroredPeers.value[0].last_error || 'no error detail';
+      if (peers.value.length) return 'all peers reachable';
+      return configuredPeers.value
+        ? 'The configured peer has not synced yet. Check its URL and network.'
+        : 'Set SYNC on the relay to start replicating.';
+    });
+    const peerDotClass = computed(() => (erroredPeers.value.length ? 'bad' : peers.value.length ? 'live' : ''));
 
     const battery = computed(() => data.value.peers?.local_battery ?? null);
     const pct = computed(() => (battery.value && battery.value.max > 0
@@ -54,15 +57,20 @@ export default {
       : null));
     const pctText = computed(() => (pct.value == null ? '—' : Math.round(pct.value) + '%'));
     const battMode = computed(() => battery.value?.mode ?? '—');
+    const batterySub = computed(() => {
+      const b = battery.value;
+      if (!b || !(b.max > 0)) return '';
+      const regen = b.regen_per_sec != null ? `+${fmtRate(b.regen_per_sec)}` : '';
+      return [regen, `${fmtCount(b.remaining)} / ${fmtCount(b.max)}`].filter(Boolean).join(' · ');
+    });
 
     const budget = computed(() => data.value.storage?.store_bytes ?? 0);
     const used = computed(() => data.value.storage?.used_bytes ?? 0);
     const evicting = computed(() => budget.value > 0 && used.value > budget.value);
 
     return {
-      peers, peerLine, peerDetail, peerSummary, configuredPeers,
-      peerLineOk: computed(() => !erroredPeers.value.length && peers.value.length > 0),
-      battery, pct, pctText, battMode, evicting,
+      peers, peerStateText, peerStateDetail, peerDotClass, configuredPeers,
+      battery, pct, pctText, battMode, batterySub, evicting,
       eventsText: computed(() => fmtCount(data.value.events?.live ?? 0)),
       blobsText: computed(() => fmtCount(data.value.blobs?.live ?? 0)),
     };
@@ -75,9 +83,12 @@ export default {
           <span class="meta"><span class="live-tag">live</span></span>
         </div>
         <div class="status-grid">
-          <div class="status-block" :class="{ 'is-empty': !peers.length }" id="peers">
-            <div class="k">peers <span class="count" v-if="peers.length">{{ peers.length }} {{ peers.length === 1 ? 'node' : 'nodes' }}</span></div>
-            <div class="peer-state"><b :class="{ 'is-ok': peerLineOk }">{{ peerLine }}</b><span class="muted">{{ peerDetail }}</span></div>
+          <div class="status-block" id="peers">
+            <div class="k">peers <span class="count">{{ peers.length }}</span></div>
+            <div class="peer-state">
+              <b><i class="peer-dot" :class="peerDotClass" aria-hidden="true"></i>{{ peerStateText }}</b>
+              <span class="muted">{{ peerStateDetail }}</span>
+            </div>
             <div v-if="peers.length">
               <div class="node-list">
                 <div class="node" v-for="peer in peers" :key="peer.url" :title="peer.title">
@@ -88,23 +99,22 @@ export default {
                 </div>
               </div>
             </div>
-            <div class="con-empty" v-else>
-              <b>{{ configuredPeers ? 'No peer connected yet' : 'No peers configured' }}</b>
-              <span v-if="configuredPeers">The configured peer has not synced yet. Check its URL and network.</span>
-              <span v-else>Set <code>SYNC</code> to a peer URL to start replicating.</span>
+            <div class="peer-setup" v-else>
+              <code class="peer-sync-example">SYNC=https://peer.example.com</code>
+              <a class="peer-docs" href="https://github.com/besoeasy/rabta" target="_blank" rel="noopener noreferrer">Peer docs &nearr;</a>
             </div>
-            <div class="status-note">{{ peerSummary }}</div>
           </div>
           <div class="status-block">
             <div class="k">sync battery</div>
             <div class="con-val"><span>{{ pctText }}</span><small>{{ battMode }}</small></div>
             <div class="con-track" aria-hidden="true"><i :style="{ width: (pct ?? 0) + '%' }"></i></div>
+            <div class="con-sub" v-if="batterySub">{{ batterySub }}</div>
           </div>
           <div class="status-block">
             <div class="k">data</div>
             <div class="status-row"><span>events</span><b>{{ eventsText }}</b></div>
             <div class="status-row"><span>blobs</span><b>{{ blobsText }}</b></div>
-            <div class="status-row"><span>eviction</span><b :style="{ color: evicting ? 'var(--amber)' : 'var(--green)' }">{{ evicting ? 'pressure' : 'idle' }}</b></div>
+            <div class="status-row"><span>eviction</span><span class="status-pill" :class="evicting ? 'warn' : 'ok'">{{ evicting ? 'pressure' : 'idle' }}</span></div>
           </div>
         </div>
       </div>
