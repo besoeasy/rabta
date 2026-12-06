@@ -470,7 +470,12 @@
     .con-main,.con-side{padding:16px}
     .sec{padding:clamp(18px,4.5vw,22px) 18px;border-radius:18px;background:var(--card);border:1px solid var(--line)}
     .agent-links{margin-left:0}
-    .idrow{gap:8px;padding:6px 10px}
+    .idrow{gap:8px;padding:6px 10px;margin-top:12px}
+    .hero{padding:28px 0 16px}
+    .hero-main{padding:14px 0 8px}
+    .hero-main h1{margin-bottom:8px}
+    .hero-main .sub{margin-bottom:14px}
+    .hero-main .lede{margin-bottom:16px}
     .vitals-primary{grid-template-columns:1fr}
     .vital{padding:14px 0}
     .vital:first-child{padding-top:2px}
