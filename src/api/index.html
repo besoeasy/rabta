@@ -456,6 +456,9 @@
   .event-table tr:last-child td{border-bottom:0;padding-bottom:0}
   .event-table a{color:var(--blue);font-weight:500}
   .event-table a:hover{text-decoration:underline;text-underline-offset:3px;color:var(--accent)}
+  @keyframes sizePulse{0%,100%{opacity:.45}50%{opacity:1}}
+  .event-table td.size-pending{font-variant-numeric:tabular-nums;animation:sizePulse 1.2s ease-in-out infinite}
+  @media (prefers-reduced-motion: reduce){.event-table td.size-pending{animation:none;opacity:.7}}
   .dim{color:var(--muted);font-variant-numeric:tabular-nums}
   .events-empty{padding:18px 0;color:var(--muted)}
 
@@ -1669,9 +1672,14 @@ encrypted blobs for files) before publishing.</span></pre>
     const sizeCache = new Map();
     const sizePending = new Map();
     const applySize = (cell, entry) => {
+      cell.classList.remove('size-pending');
       cell.textContent = fmtBytes(entry.total);
       const blobs = entry.total - entry.envelope;
       cell.title = blobs > 0 ? `${fmtBytes(entry.envelope)} envelope + ${fmtBytes(blobs)} blobs` : 'envelope only';
+    };
+    const pruneSizes = (events) => {
+      const live = new Set(events.map((event) => event.id));
+      for (const key of sizeCache.keys()) if (!live.has(key)) sizeCache.delete(key);
     };
     const loadTotalSize = async (event, cell, envelopeSize) => {
       if (typeof event.id !== 'string') return;
@@ -1697,6 +1705,10 @@ encrypted blobs for files) before publishing.</span></pre>
       }
       const entry = await pending;
       if (entry && cell.isConnected) applySize(cell, entry);
+      else if (!entry && cell.isConnected) {
+        cell.classList.remove('size-pending');
+        cell.title = 'envelope only';
+      }
     };
     const loadRecent = async () => {
       if (busy || document.hidden) return;
@@ -1709,6 +1721,7 @@ encrypted blobs for files) before publishing.</span></pre>
         etag = response.headers.get('etag') || etag;
         const data = await response.json();
         const events = Array.isArray(data.events) ? data.events : [];
+        pruneSizes(events);
         if (!events.length) {
           const row = document.createElement('tr');
           const cell = document.createElement('td');
@@ -1752,7 +1765,8 @@ encrypted blobs for files) before publishing.</span></pre>
           size.className = 'dim';
           size.dataset.label = 'Size';
           const envelopeSize = eventSize(event);
-          size.textContent = fmtBytes(envelopeSize);
+          size.classList.add('size-pending');
+          size.textContent = `${fmtBytes(envelopeSize)}…`;
           loadTotalSize(event, size, envelopeSize);
           row.append(created, expires, id, collection, blobs, size);
           fragment.appendChild(row);
