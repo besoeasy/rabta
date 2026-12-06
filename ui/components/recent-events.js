@@ -9,7 +9,7 @@ export default {
   name: 'recent-events',
   setup() {
     const events = ref([]);
-    const limit = ref(20);
+    const limit = ref(10);
     const loaded = ref(false);
     const failed = ref(false);
     const nowMs = ref(Date.now());
