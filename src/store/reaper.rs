@@ -1694,11 +1694,7 @@ mod tests {
                      VALUES (?1, 8, ?2, 9999999999)",
                     rusqlite::params![&hash[..], stored_at],
                 )?;
-                std::fs::write(
-                    crate::store::blobs::blob_path(&dir2, &hex::encode(hash)),
-                    [0u8; 8],
-                )
-                .unwrap();
+                std::fs::write(crate::store::blobs::blob_path(&dir2, &hash), [0u8; 8]).unwrap();
             }
             crate::db::bump_counters(c, 0, 16, 0)?;
             sweep_once(c, &cfg2)?;
@@ -1722,8 +1718,8 @@ mod tests {
             .await;
         assert_eq!(old_row, 0, "the sweep did not evict the oldest orphan");
         assert_eq!(new_row, 1, "the sweep over-evicted past the cap");
-        assert!(!crate::store::blobs::blob_path(&dir, &hex::encode(old)).exists());
-        assert!(crate::store::blobs::blob_path(&dir, &hex::encode(new)).exists());
+        assert!(!crate::store::blobs::blob_path(&dir, &old).exists());
+        assert!(crate::store::blobs::blob_path(&dir, &new).exists());
 
         drop(db);
         let _ = std::fs::remove_dir_all(&dir);

@@ -108,14 +108,26 @@ pub fn mark_blob_failed(c: &Connection, hash: &[u8; 32], now: i64) -> rusqlite::
     Ok(())
 }
 
+/// Parse a peer-supplied blob hash. Peers are untrusted: anything that is
+/// not exactly 64 hex chars decoding to 32 bytes is rejected, so values
+/// like `../` can never reach a filesystem path or URL.
+pub fn parse_peer_hash(s: &str) -> Option<[u8; 32]> {
+    if s.len() != 64 {
+        return None;
+    }
+    let mut h = [0u8; 32];
+    hex::decode_to_slice(s, &mut h).ok()?;
+    Some(h)
+}
+
 /// Upload a locally stored blob to a remote peer.
 pub async fn upload_blob(
     client: &Client,
     peer_url: &str,
-    hash_hex: &str,
+    hash: &[u8; 32],
     data_dir: &Path,
 ) -> Result<(), String> {
-    let path = crate::store::blobs::blob_path(data_dir, hash_hex);
+    let path = crate::store::blobs::blob_path(data_dir, hash);
     if !path.exists() {
         return Err("blob not found locally".into());
     }
@@ -145,10 +157,11 @@ pub async fn upload_blob(
 pub async fn download_blob(
     client: &Client,
     peer_url: &str,
-    hash_hex: &str,
+    hash: &[u8; 32],
     data_dir: &Path,
     max_single_blob: u64,
 ) -> Result<PathBuf, String> {
+    let hash_hex = hex::encode(hash);
     let url = format!(
         "{}/api/v1/blobs/{}",
         peer_url.trim_end_matches('/'),
@@ -244,6 +257,27 @@ mod tests {
         dir
     }
 
+    #[test]
+    fn peer_hash_parsing_rejects_traversal_and_garbage() {
+        // Well-formed hashes decode (either case).
+        assert_eq!(parse_peer_hash(&"ab".repeat(32)), Some([0xabu8; 32]));
+        assert_eq!(parse_peer_hash(&"AB".repeat(32)), Some([0xabu8; 32]));
+        // Path traversal and separator tricks never decode.
+        assert_eq!(parse_peer_hash("../../../etc/passwd"), None);
+        assert_eq!(parse_peer_hash(&("../".repeat(21) + "ab")), None);
+        assert_eq!(
+            parse_peer_hash(&format!("{}etc/passwd", "a".repeat(54))),
+            None
+        );
+        // Wrong lengths and non-hex content are rejected.
+        assert_eq!(parse_peer_hash(""), None);
+        assert_eq!(parse_peer_hash("ab"), None);
+        assert_eq!(parse_peer_hash(&"a".repeat(63)), None);
+        assert_eq!(parse_peer_hash(&"a".repeat(65)), None);
+        assert_eq!(parse_peer_hash(&"g".repeat(64)), None);
+        assert_eq!(parse_peer_hash(&("ab".repeat(31) + "zz")), None);
+    }
+
     /// A peer serving zero bytes is refused before the digest compare: the
     /// empty input hashes to a well-known digest, so only the explicit size
     /// bound stops a 0-byte blob from installing.
@@ -262,7 +296,7 @@ mod tests {
         let err = download_blob(
             &client,
             &format!("http://{addr}"),
-            &hex::encode([7u8; 32]),
+            &[7u8; 32],
             &dir,
             1_000_000,
         )

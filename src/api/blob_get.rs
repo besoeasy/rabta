@@ -140,7 +140,7 @@ async fn local_response(
         return Ok(resp);
     }
 
-    let path = blobs::blob_path(&n.cfg.data_dir, hash_hex);
+    let path = blobs::blob_path(&n.cfg.data_dir, &hash);
     let size = u64::try_from(row_size).map_err(|_| ApiError::internal("invalid blob size"))?;
     let meta = tokio::fs::metadata(&path)
         .await

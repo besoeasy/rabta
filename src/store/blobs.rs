@@ -10,8 +10,12 @@ use crate::db::Db;
 use crate::error::ApiError;
 
 /// Blob file layout: `/data/blobs/ab/<64-hex>` — one file per blob,
-/// 2-hex bucket dirs, bytes verified once at store time.
-pub fn blob_path(data_dir: &Path, hash_hex: &str) -> PathBuf {
+/// 2-hex bucket dirs, bytes verified once at store time. Taking the raw
+/// 32-byte hash (never a caller-supplied string) makes path traversal
+/// unrepresentable: the hex encoding is derived here, and its first two
+/// chars are always an ASCII bucket name.
+pub fn blob_path(data_dir: &Path, hash: &[u8; 32]) -> PathBuf {
+    let hash_hex = hex::encode(hash);
     data_dir.join("blobs").join(&hash_hex[..2]).join(hash_hex)
 }
 
@@ -527,7 +531,7 @@ impl Drop for BlobSink {
 /// Called inside the install transaction, before commit; a crash between the
 /// move and the commit leaves an orphan file the boot sweep removes.
 pub fn materialize(data_dir: &Path, staged: &Staged) -> std::io::Result<bool> {
-    let dest = blob_path(data_dir, &staged.hash_hex);
+    let dest = blob_path(data_dir, &staged.hash);
     if dest.is_file() {
         std::fs::remove_file(&staged.path)?;
         return Ok(false);
@@ -757,7 +761,7 @@ pub async fn install_staged_keep(
             let _ = tx.execute("DELETE FROM sync_blob_queue WHERE hash = ?1", [&hash[..]]);
             if let Err(e) = tx.commit() {
                 if moved && r == BlobInsertResult::Inserted {
-                    let _ = std::fs::remove_file(blob_path(&dir, &hex::encode(hash)));
+                    let _ = std::fs::remove_file(blob_path(&dir, &hash));
                 }
                 return Err(e);
             }
@@ -810,7 +814,7 @@ pub fn delete_blob_with(
         return Ok(0);
     }
     crate::db::bump_counters(c, 0, -size, if claimed { -size } else { 0 })?;
-    unlinks.push(blob_path(data_dir, &hex::encode(hash)));
+    unlinks.push(blob_path(data_dir, hash));
     Ok(size)
 }
 
@@ -1179,8 +1183,13 @@ pub async fn boot_hygiene(db: &Db, data_dir: PathBuf) -> rusqlite::Result<()> {
             let mut rows = stmt.query([])?;
             while let Some(r) = rows.next()? {
                 let h: Vec<u8> = r.get(0)?;
-                let hex = hex::encode(&h);
-                if !blob_path(&data_dir, &hex).exists() {
+                // A malformed-length row has no valid blob file by
+                // definition; count it as orphaned rather than slicing
+                // or encoding unchecked DB bytes into a path.
+                let exists = <&[u8; 32]>::try_from(h.as_slice())
+                    .map(|arr| blob_path(&data_dir, arr).exists())
+                    .unwrap_or(false);
+                if !exists {
                     orphans.push(h);
                 }
             }
@@ -1508,6 +1517,21 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn blob_path_layout_buckets_by_first_byte() {
+        let dir = Path::new("/data");
+        let hash = [0xabu8; 32];
+        assert_eq!(
+            blob_path(dir, &hash),
+            dir.join("blobs").join("ab").join("ab".repeat(32))
+        );
+        let zero = [0u8; 32];
+        assert_eq!(
+            blob_path(dir, &zero),
+            dir.join("blobs").join("00").join("00".repeat(32))
+        );
+    }
+
     #[tokio::test]
     async fn failed_materialize_rolls_back_the_blob_row() {
         let dir = temp_dir("blob-materialize-fail");
@@ -1517,7 +1541,7 @@ mod tests {
 
         let hash = [7u8; 32];
         // A directory at the destination makes the final rename fail.
-        std::fs::create_dir_all(blob_path(&dir, &hex::encode(hash))).unwrap();
+        std::fs::create_dir_all(blob_path(&dir, &hash)).unwrap();
         let staged = staged_file(&dir, hash, b"0123456789", "fail");
         let path = staged.path.clone();
 
@@ -1584,7 +1608,7 @@ mod tests {
         let db = Db::open(&dir);
         let cfg = test_cfg(&dir);
         let hash = [8u8; 32];
-        let dest = blob_path(&dir, &hex::encode(hash));
+        let dest = blob_path(&dir, &hash);
 
         let first = install_staged(&db, &cfg, staged_file(&dir, hash, b"abcd", "first"), 0.0)
             .await
@@ -1614,7 +1638,7 @@ mod tests {
         let db = Db::open(&dir);
         let cfg = test_cfg(&dir);
         let hash = [5u8; 32];
-        let dest = blob_path(&dir, &hex::encode(hash));
+        let dest = blob_path(&dir, &hash);
 
         let outcome = install_staged(&db, &cfg, staged_file(&dir, hash, b"abcd", "lease"), 0.0)
             .await
@@ -2337,7 +2361,7 @@ mod tests {
         assert_eq!(b_row, 1, "a newer unclaimed blob was evicted");
         assert_eq!(c_row, 1);
         assert_eq!(d_row, 1, "the incoming blob was not installed");
-        assert!(!blob_path(&dir, &hex::encode(a)).exists());
+        assert!(!blob_path(&dir, &a).exists());
 
         drop(db);
         let _ = std::fs::remove_dir_all(&dir);
@@ -2406,8 +2430,8 @@ mod tests {
         assert_eq!(stale_row, 0, "the least-read blob was not evicted first");
         assert_eq!(hot_row, 1, "cap eviction killed a frequently read blob");
         assert_eq!(fresh_row, 1, "the incoming blob was not installed");
-        assert!(!blob_path(&dir, &hex::encode(stale)).exists());
-        assert!(blob_path(&dir, &hex::encode(hot)).exists());
+        assert!(!blob_path(&dir, &stale).exists());
+        assert!(blob_path(&dir, &hot).exists());
 
         drop(db);
         let _ = std::fs::remove_dir_all(&dir);
@@ -2474,8 +2498,8 @@ mod tests {
         assert_eq!(stale_row, 0, "the coldest unclaimed blob was not evicted");
         assert_eq!(hot_row, 1, "cap eviction killed a recently read blob");
         assert_eq!(fresh_row, 1, "the incoming blob was not installed");
-        assert!(!blob_path(&dir, &hex::encode(stale)).exists());
-        assert!(blob_path(&dir, &hex::encode(hot)).exists());
+        assert!(!blob_path(&dir, &stale).exists());
+        assert!(blob_path(&dir, &hot).exists());
 
         drop(db);
         let _ = std::fs::remove_dir_all(&dir);
@@ -2495,7 +2519,7 @@ mod tests {
 
         let claimed = [0x01u8; 32];
         seed_claimed_blob(&db, claimed, [0x10u8; 32], 4, 1).await;
-        std::fs::write(blob_path(&dir, &hex::encode(claimed)), b"dddd").unwrap();
+        std::fs::write(blob_path(&dir, &claimed), b"dddd").unwrap();
 
         let a = [0x41u8; 32];
         let b = [0x42u8; 32];
@@ -2537,10 +2561,10 @@ mod tests {
         assert_eq!(b_row, 1, "a newer unclaimed blob was evicted");
         assert_eq!(c_row, 1);
         assert_eq!(claimed_row, 1, "cap eviction touched a claimed blob");
-        assert!(!blob_path(&dir, &hex::encode(a)).exists());
-        assert!(blob_path(&dir, &hex::encode(b)).exists());
-        assert!(blob_path(&dir, &hex::encode(c)).exists());
-        assert!(blob_path(&dir, &hex::encode(claimed)).exists());
+        assert!(!blob_path(&dir, &a).exists());
+        assert!(blob_path(&dir, &b).exists());
+        assert!(blob_path(&dir, &c).exists());
+        assert!(blob_path(&dir, &claimed).exists());
 
         drop(db);
         let _ = std::fs::remove_dir_all(&dir);
@@ -2585,7 +2609,7 @@ mod tests {
             .await;
         assert_eq!(kept_row, 1, "a refused upload evicted existing blobs");
         assert_eq!(big_row, 0);
-        assert!(blob_path(&dir, &hex::encode(kept)).exists());
+        assert!(blob_path(&dir, &kept).exists());
 
         drop(db);
         let _ = std::fs::remove_dir_all(&dir);

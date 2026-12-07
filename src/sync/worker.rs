@@ -235,7 +235,8 @@ pub async fn run_peer_worker(
                 };
 
                 if !divergent_ranges.is_empty() {
-                    let known_hex_set = resp.known_ids.clone();
+                    let known_hex_set: std::collections::HashSet<String> =
+                        resp.known_ids.iter().cloned().collect();
                     let missing_on_peer = state
                         .db
                         .read(move |c| {
@@ -285,7 +286,7 @@ pub async fn run_peer_worker(
                         let dl_res = super::blob::download_blob(
                             client.http(),
                             &peer_url,
-                            &item.hash_hex,
+                            &hash,
                             &state.cfg.data_dir,
                             state.cfg.max_single_blob,
                         )
@@ -358,12 +359,19 @@ pub async fn run_peer_worker(
                     }
                 }
 
-                // Upload missing blobs to peer if we have them locally
+                // Upload missing blobs to peer if we have them locally.
+                // The peer is untrusted: only well-formed 64-hex hashes
+                // are decoded and used; anything else is skipped, never
+                // interpreted as a path.
                 for missing_hex in blob_hashes.iter().take(2) {
+                    let Some(hash) = super::blob::parse_peer_hash(missing_hex) else {
+                        tracing::warn!(peer = %peer_url, hash = %missing_hex, "peer suggested a malformed blob hash; skipping");
+                        continue;
+                    };
                     let _ = super::blob::upload_blob(
                         client.http(),
                         &peer_url,
-                        missing_hex,
+                        &hash,
                         &state.cfg.data_dir,
                     )
                     .await;
