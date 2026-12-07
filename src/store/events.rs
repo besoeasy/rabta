@@ -6,6 +6,8 @@ use sha2::{Digest, Sha256};
 
 use serde::Deserialize;
 
+use rusqlite::OptionalExtension;
+
 use crate::canon::digest_value;
 use crate::db::{MAX_BLOB_REFS, MAX_ENVELOPE, MAX_TTL_SECONDS, MIN_TTL_SECONDS};
 use crate::error::{ApiError, ApiResult};
@@ -346,12 +348,21 @@ pub fn insert_event(c: &rusqlite::Connection, ev: &ParsedEvent) -> rusqlite::Res
 }
 
 /// Delete events rows (+ labels, refs, counters) for the given raw ids. Caller
-/// owns the transaction boundary.
-pub fn delete_events(c: &rusqlite::Connection, ids: &[[u8; 32]]) -> rusqlite::Result<i64> {
+/// owns the transaction boundary: wrap the call in a transaction so a failure
+/// mid-batch cannot leave a live event whose blob refs are already gone (the
+/// blobs would then expire under a live event). Ids with no row are skipped.
+/// Returns (bytes freed, events actually deleted).
+pub fn delete_events(c: &rusqlite::Connection, ids: &[[u8; 32]]) -> rusqlite::Result<(i64, i64)> {
     let mut freed = 0i64;
+    let mut deleted = 0i64;
     let mut deleted_any = false;
     for id in ids {
-        let size: i64 = c.query_row("SELECT size FROM events WHERE id = ?1", [id], |r| r.get(0))?;
+        let Some(size): Option<i64> = c
+            .query_row("SELECT size FROM events WHERE id = ?1", [id], |r| r.get(0))
+            .optional()?
+        else {
+            continue;
+        };
 
         // Capture the blobs this event was keeping alive, drop its refs, then
         // re-derive each deadline from the remaining live events.
@@ -373,6 +384,7 @@ pub fn delete_events(c: &rusqlite::Connection, ids: &[[u8; 32]]) -> rusqlite::Re
             continue;
         }
         deleted_any = true;
+        deleted += 1;
         c.execute("DELETE FROM labels WHERE event_id = ?1", [id])?;
         for h in &hashes {
             crate::store::blobs::refresh_blob_expiry(c, h)?;
@@ -393,7 +405,7 @@ pub fn delete_events(c: &rusqlite::Connection, ids: &[[u8; 32]]) -> rusqlite::Re
     if deleted_any {
         bump_event_version();
     }
-    Ok(freed)
+    Ok((freed, deleted))
 }
 
 pub fn event_exists(c: &rusqlite::Connection, id: &[u8; 32]) -> rusqlite::Result<bool> {
@@ -831,6 +843,36 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM blob_refs", [], |r| r.get(0))
             .unwrap();
         assert_eq!(refs, 0, "deleted events left blob references behind");
+    }
+
+    #[test]
+    fn delete_events_skips_missing_ids_and_batch_rolls_back() {
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        c.execute_batch(crate::db::SCHEMA).unwrap();
+        let ev = test_event(1);
+        assert!(insert_event(&c, &ev).unwrap());
+
+        // Missing ids are skipped; present ones are deleted and counted.
+        let (freed, deleted) = delete_events(&c, &[[9u8; 32], ev.id]).unwrap();
+        assert_eq!(deleted, 1);
+        assert_eq!(freed, ev.size as i64);
+        let rows: i64 = c
+            .query_row("SELECT COUNT(*) FROM events", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 0);
+
+        // A failure mid-batch inside a caller transaction deletes nothing:
+        // rolling back leaves the event row intact.
+        assert!(insert_event(&c, &ev).unwrap());
+        c.execute_batch(
+            "CREATE TRIGGER fail_label_delete BEFORE DELETE ON labels
+             BEGIN SELECT RAISE(ABORT, 'boom'); END;",
+        )
+        .unwrap();
+        let tx = c.unchecked_transaction().unwrap();
+        assert!(delete_events(&tx, &[ev.id]).is_err());
+        drop(tx);
+        assert!(event_exists(&c, &ev.id).unwrap());
     }
 
     #[test]

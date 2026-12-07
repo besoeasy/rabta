@@ -413,6 +413,24 @@ fn largest_event_candidate(
     .optional()
 }
 
+/// Run `f` inside a transaction when `c` is in autocommit mode; join the
+/// caller's transaction otherwise. Ingest/install paths already hold a
+/// transaction (a nested BEGIN would fail), while the reaper tick runs
+/// in autocommit — batch atomicity must not depend on the caller.
+fn in_transaction<T>(
+    c: &Connection,
+    f: impl FnOnce(&Connection) -> rusqlite::Result<T>,
+) -> rusqlite::Result<T> {
+    if c.is_autocommit() {
+        let tx = c.unchecked_transaction()?;
+        let out = f(&tx)?;
+        tx.commit()?;
+        Ok(out)
+    } else {
+        f(c)
+    }
+}
+
 /// Delete live events one at a time, highest storage-time burden first, until
 /// charged usage is at or below `target`. Each iteration re-reads the
 /// authoritative combined counter, so eviction stops as soon as the needed
@@ -444,8 +462,13 @@ fn event_evict_to(c: &Connection, cfg: &Config, target: i64) -> rusqlite::Result
             target,
             "evicting next event victim"
         );
-        match crate::store::events::delete_events(c, std::slice::from_ref(&victim.id)) {
-            Ok(n) if n > 0 => {}
+        // One transaction per victim: a crash or error mid-delete must
+        // not leave a live event stripped of its blob refs and labels.
+        let deleted = in_transaction(c, |tx| {
+            crate::store::events::delete_events(tx, std::slice::from_ref(&victim.id))
+        });
+        match deleted {
+            Ok((n, _)) if n > 0 => {}
             Ok(_) => continue,
             Err(e) => {
                 tracing::warn!(error = %e, "event eviction failed; stopping");
@@ -761,14 +784,18 @@ pub fn sweep_once(c: &Connection, cfg: &Config) -> rusqlite::Result<EvictionStat
             ids.push(id);
         }
     }
-    let freed = match crate::store::events::delete_events(c, &ids) {
-        Ok(freed) => freed,
-        Err(e) => {
-            tracing::warn!(error = %e, "expired event deletion failed; continuing");
-            0
-        }
-    };
-    out.events_evicted = ids.len() as u64;
+    // One transaction for the whole expired batch: either every expired
+    // event (with refs, labels, counters) goes, or none does. On failure
+    // the batch rolled back, so nothing counts as evicted.
+    let (freed, deleted) =
+        match in_transaction(c, |tx| crate::store::events::delete_events(tx, &ids)) {
+            Ok(pair) => pair,
+            Err(e) => {
+                tracing::warn!(error = %e, "expired event deletion failed; continuing");
+                (0, 0)
+            }
+        };
+    out.events_evicted = deleted.max(0) as u64;
     out.bytes_reclaimed = freed.max(0) as u64;
     add(&COUNTERS.events_evicted, out.events_evicted);
     add(&COUNTERS.bytes_reclaimed, out.bytes_reclaimed);
