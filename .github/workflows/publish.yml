@@ -29,22 +29,20 @@ jobs:
         id: version
         run: |
           set -euo pipefail
-          VERSION="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n1)"
-          if [ -z "$VERSION" ]; then
-            echo "::error::could not read version from Cargo.toml"
+          # CalVer from the current UTC date, no zero padding (a Semantic
+          # Versioning rule Cargo enforces): e.g. 2026.12.7. A second release
+          # on the same day gets a -2, -3, ... prerelease suffix.
+          BASE="$(date -u +%Y.%-m.%-d)"
+          if ! printf '%s' "$BASE" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::could not derive a CalVer version from the date: '$BASE'"
             exit 1
           fi
-          # CalVer with no zero padding: YYYY.M.D (e.g. 2026.12.7), optional
-          # -N suffix for a same-day re-release (e.g. 2026.12.7-2).
-          TAG="$VERSION"
-          if ! printf '%s' "$TAG" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
-            echo "::error::version '$TAG' in Cargo.toml must look like YYYY.M.D (e.g. 2026.12.7) — Cargo forbids zero-padded parts"
-            exit 1
-          fi
-          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
-            echo "::error::tag '$TAG' already exists; bump the version in Cargo.toml"
-            exit 1
-          fi
+          TAG="$BASE"
+          n=1
+          while git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; do
+            n=$((n + 1))
+            TAG="${BASE}-${n}"
+          done
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "Releasing $TAG from $GITHUB_SHA"
 
@@ -126,6 +124,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Stamp release version
+        env:
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+        run: ./scripts/set-version.sh "$RELEASE_TAG"
+
       - name: Install musl toolchain
         run: |
           sudo apt-get update -qq
@@ -166,6 +169,11 @@ jobs:
             platform: linux/arm64
     steps:
       - uses: actions/checkout@v7
+
+      - name: Stamp release version
+        env:
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+        run: ./scripts/set-version.sh "$RELEASE_TAG"
 
       - uses: docker/setup-buildx-action@v3
 

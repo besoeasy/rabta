@@ -1,7 +1,8 @@
 [package]
 name = "rabta"
-# CalVer: YYYY.M.D (no zero padding — Cargo rejects leading zeros)
-version = "2026.12.7"
+# Development version; the publish workflow stamps the CalVer release date
+# (YYYY.M.D, e.g. 2026.12.7) at build time via scripts/set-version.sh.
+version = "0.0.1-dev"
 edition = "2024"
 license = "Apache-2.0"
 description = "Shared data relay for local-first apps: signed events, peer sync, and client-encrypted blobs."
