@@ -1,0 +1,25 @@
+# Rust build artifacts
+target/
+
+# Version control and CI metadata (not needed to build the image)
+.git/
+.gitignore
+.github/
+
+# Repository docs and metadata not used by the build
+README.md
+api.md
+LICENSE
+NOTICE
+
+# Editor / OS noise
+.idea/
+.vscode/
+**/*.rs.bk
+*.pdb
+.DS_Store
+
+# Node and mutation-testing leftovers
+**/node_modules/
+**/mutants.out*/
+rustc-ice-*.txt
