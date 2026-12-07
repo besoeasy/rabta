@@ -34,9 +34,11 @@ jobs:
             echo "::error::could not read version from Cargo.toml"
             exit 1
           fi
+          # CalVer with no zero padding: YYYY.M.D (e.g. 2026.12.7), optional
+          # -N suffix for a same-day re-release (e.g. 2026.12.7-2).
           TAG="$VERSION"
           if ! printf '%s' "$TAG" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
-            echo "::error::version '$TAG' in Cargo.toml must look like X.Y.Z"
+            echo "::error::version '$TAG' in Cargo.toml must look like YYYY.M.D (e.g. 2026.12.7) — Cargo forbids zero-padded parts"
             exit 1
           fi
           if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
