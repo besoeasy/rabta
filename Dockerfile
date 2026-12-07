@@ -4,7 +4,7 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY src ./src
 COPY ui ./ui
-RUN cargo build --release
+RUN cargo build --release --locked
 
 # stage 2 — runtime
 FROM debian:bookworm-slim AS runtime
