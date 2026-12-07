@@ -45,7 +45,22 @@ pub fn spec() -> Value {
                 "summary": "Liveness probe",
                 "description": "Returns 200 when the process and embedded SQLite are usable.",
                 "responses": {
-                    "200": json_response("The node is alive.", schema_ref("Health"))
+                    "200": json_response("The node is alive.", schema_ref("Health")),
+                    "500": {
+                        "description": "The embedded SQLite probe failed; the node is not usable.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": ["status"],
+                                    "properties": {
+                                        "status": {"type": "string", "const": "error"}
+                                    },
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }),
@@ -190,7 +205,9 @@ pub fn spec() -> Value {
                     "200": json_response("Event already stored; no bytes added.", schema_ref("PublishResponse")),
                     "400": error_response("Malformed JSON or an invalid field (`bad_json`, `bad_collection`, `bad_label`, `bad_blobs`, `bad_owner`, `ttl_range`)."),
                     "401": error_response("The signature does not verify (`bad_sig`)."),
+                    "408": error_response("The request body did not arrive within 15 seconds (`timeout`)."),
                     "413": error_response("The envelope exceeds 100,000 bytes (`too_large`)."),
+                    "429": error_response("Battery empty; writes are refused until it regenerates (`battery_empty`)."),
                     "500": error_response("Storage failure (`internal`)."),
                     "507": error_response("Storage is at the admission watermark (`at_watermark`).")
                 }
@@ -374,10 +391,9 @@ pub fn spec() -> Value {
                         }
                     },
                     "400": error_response("Empty body, a failed body stream, or a body that is not a `RABTA1` client-encrypted container (`empty_body`, `bad_body`, `blob_not_encrypted`)."),
-                    "404": error_response("Unknown or invalid request."),
-                    "408": error_response("The body stalled for 30 seconds (`timeout`)."),
+                    "408": error_response("The body stalled or exceeded the overall upload deadline (`timeout`)."),
                     "413": error_response("The blob exceeds 0.1% of `STORAGE` (`too_large`)."),
-                    "429": error_response("No upload slot or temp-file budget is available (`busy`)."),
+                    "429": error_response("No upload slot or temp-file budget is available (`busy`), or the battery is below the write floor (`battery_empty`)."),
                     "500": error_response("Storage failure (`internal`)."),
                     "507": error_response("Storage is at the watermark or below the free-space floor (`at_watermark`, `disk_full`).")
                 }
@@ -662,6 +678,7 @@ pub fn spec() -> Value {
                         },
                         "version": {"type": "string"},
                         "api_version": {"type": "string"},
+                        "limits": schema_ref("StatsLimits"),
                         "events": schema_ref("StatsEvents"),
                         "blobs": schema_ref("StatsBlobs"),
                         "storage": schema_ref("StatsStorage"),
@@ -837,6 +854,46 @@ pub fn spec() -> Value {
                     },
                     "additionalProperties": false
                 },
+                "StatsLimits": {
+                    "type": "object",
+                    "required": ["min_ttl_s", "max_ttl_s", "battery"],
+                    "properties": {
+                        "min_ttl_s": {
+                            "type": "integer",
+                            "format": "int64",
+                            "minimum": 0,
+                            "description": "Minimum event TTL in seconds."
+                        },
+                        "max_ttl_s": {
+                            "type": "integer",
+                            "format": "int64",
+                            "minimum": 0,
+                            "description": "Maximum event TTL in seconds."
+                        },
+                        "battery": schema_ref("StatsBatteryLimits")
+                    },
+                    "additionalProperties": false
+                },
+                "StatsBatteryLimits": {
+                    "type": "object",
+                    "required": [
+                        "event_cost",
+                        "blob_cost",
+                        "push_multiplier",
+                        "regen_per_sec",
+                        "sync_floor",
+                        "read_only_floor"
+                    ],
+                    "properties": {
+                        "event_cost": {"type": "number", "minimum": 0},
+                        "blob_cost": {"type": "number", "minimum": 0},
+                        "push_multiplier": {"type": "number", "minimum": 0},
+                        "regen_per_sec": {"type": "number", "minimum": 0},
+                        "sync_floor": {"type": "number", "minimum": 0},
+                        "read_only_floor": {"type": "number", "minimum": 0}
+                    },
+                    "additionalProperties": false
+                },
                 "StatsEvents": {
                     "type": "object",
                     "required": ["live", "bytes"],
@@ -935,7 +992,7 @@ pub fn spec() -> Value {
                         "target_bytes": {
                             "type": "integer",
                             "format": "int64",
-                            "description": "Eviction target: 85% of the effective budget."
+                            "description": "Eviction target: 95% of the effective budget."
                         },
                         "used_bytes": {
                             "type": "integer",
@@ -1200,6 +1257,118 @@ mod tests {
             }
             _ => {}
         }
+    }
+
+    fn temp_dir(tag: &str) -> std::path::PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("rabta-{tag}-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn type_matches(instance: &Value, ty: &str) -> bool {
+        match ty {
+            "object" => instance.is_object(),
+            "array" => instance.is_array(),
+            "string" => instance.is_string(),
+            "integer" => instance.is_i64() || instance.is_u64(),
+            "number" => instance.is_number(),
+            "boolean" => instance.is_boolean(),
+            "null" => instance.is_null(),
+            _ => true,
+        }
+    }
+
+    /// Minimal validator for the schema subset this spec uses ($ref, oneOf,
+    /// type incl. type arrays, required, additionalProperties: false,
+    /// properties, items) — enough to keep payloads honest without a
+    /// validation dependency. Formats/enums/minimums are not checked.
+    fn validate(instance: &Value, schema: &Value, root: &Value) -> Result<(), String> {
+        if let Some(reference) = schema.get("$ref").and_then(Value::as_str) {
+            let pointer = reference
+                .strip_prefix("#/")
+                .unwrap_or_else(|| panic!("non-local reference {reference}"));
+            let mut node = root;
+            for part in pointer.split('/') {
+                node = &node[part];
+            }
+            return validate(instance, node, root);
+        }
+        if let Some(one_of) = schema.get("oneOf").and_then(Value::as_array) {
+            return if one_of
+                .iter()
+                .any(|branch| validate(instance, branch, root).is_ok())
+            {
+                Ok(())
+            } else {
+                Err(format!("no oneOf branch matched {instance}"))
+            };
+        }
+        if let Some(types) = schema.get("type") {
+            let ok = match types {
+                Value::String(ty) => type_matches(instance, ty),
+                Value::Array(ts) => ts
+                    .iter()
+                    .any(|t| t.as_str().is_some_and(|t| type_matches(instance, t))),
+                _ => true,
+            };
+            if !ok {
+                return Err(format!(
+                    "type mismatch: instance {instance} vs schema {schema}"
+                ));
+            }
+        }
+        if let Value::Object(obj) = instance {
+            if let Some(required) = schema.get("required").and_then(Value::as_array) {
+                for req in required {
+                    if let Some(key) = req.as_str()
+                        && !obj.contains_key(key)
+                    {
+                        return Err(format!("missing required property {key}"));
+                    }
+                }
+            }
+            if let Some(Value::Object(props)) = schema.get("properties") {
+                if schema.get("additionalProperties") == Some(&json!(false)) {
+                    for key in obj.keys() {
+                        if !props.contains_key(key) {
+                            return Err(format!("additional property {key} not in schema"));
+                        }
+                    }
+                }
+                for (key, sub) in props {
+                    if let Some(child) = obj.get(key) {
+                        validate(child, sub, root)?;
+                    }
+                }
+            }
+        }
+        if let Value::Array(items) = instance
+            && let Some(item_schema) = schema.get("items")
+        {
+            for item in items {
+                validate(item, item_schema, root)?;
+            }
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn node_payload_matches_schema() {
+        let dir = temp_dir("openapi-node-payload");
+        let cfg = crate::config::Config::test_cfg(dir.clone(), 1_000_000);
+        let identity = crate::identity::NodeIdentity::generate();
+        let state = crate::api::Node::new(cfg, crate::db::Db::open(&dir), identity);
+        let axum::Json(payload) = crate::api::misc::node(axum::extract::State(state)).await;
+
+        let document = spec();
+        let schema = document["components"]["schemas"]["NodeIdentity"].clone();
+        validate(&payload, &schema, &document).unwrap();
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
