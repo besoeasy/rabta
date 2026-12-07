@@ -5,13 +5,20 @@ use super::range::{RangeSummary, compute_range_summary, get_adaptive_ranges};
 use crate::api::AppState;
 use crate::sync::battery::{self, EVENT_COST, SYNC_BATTERY_MAX, SYNC_FLOOR};
 
+/// Poll delay after `streak` consecutive sync failures to this peer:
+/// 5s doubling to a 5-minute cap. Purely local retry politeness toward
+/// a failing peer — admission and charging are the battery's job.
+fn backoff_delay(streak: u32) -> Duration {
+    Duration::from_secs((5u64 << streak.min(6)).min(300))
+}
+
 pub async fn run_peer_worker(
     state: AppState,
     peer_url: String,
     mut shutdown_rx: tokio::sync::watch::Receiver<bool>,
 ) {
     let client = SyncClient::new(state.identity.clone());
-    let poll_delay = Duration::from_secs(5);
+    let mut failure_streak: u32 = 0;
     let mut pending_push_ids: Vec<[u8; 32]> = Vec::new();
     let mut paused_logged = false;
     let mut suggested_windows: Vec<(i64, i64)> = Vec::new();
@@ -20,7 +27,7 @@ pub async fn run_peer_worker(
 
     loop {
         tokio::select! {
-            _ = tokio::time::sleep(poll_delay) => {},
+            _ = tokio::time::sleep(backoff_delay(failure_streak)) => {},
             _ = shutdown_rx.changed() => {
                 if *shutdown_rx.borrow() {
                     tracing::info!(peer = %peer_url, "sync worker shutting down");
@@ -57,11 +64,17 @@ pub async fn run_peer_worker(
             }
         }
 
-        // 1. Get or create peer record
+        // Ensure the peer status row exists (last_seen drives stale pruning).
         let peer_url_clone = peer_url.clone();
         let _ = state
             .db
-            .write(move |c| super::penalty::get_or_create_peer(c, &peer_url_clone, now))
+            .write(move |c| {
+                c.execute(
+                    "INSERT INTO sync_peers (url, last_seen_at) VALUES (?1, ?2)
+                     ON CONFLICT(url) DO UPDATE SET last_seen_at = excluded.last_seen_at",
+                    rusqlite::params![peer_url_clone, now],
+                )
+            })
             .await;
 
         // 2. Fetch local root and range summaries
@@ -147,6 +160,7 @@ pub async fn run_peer_worker(
         // 4. Send sync request to peer
         match client.send_sync(&peer_url, &req, now).await {
             Ok(resp) => {
+                failure_streak = 0;
                 let peer_battery_remaining = resp.battery.remaining;
                 let peer_battery_max = resp.battery.max;
 
@@ -251,7 +265,6 @@ pub async fn run_peer_worker(
                             ],
                         );
 
-                        let _ = super::penalty::record_peer_clean(c, &peer_url_for_db, now);
                         Ok::<(i32, bool), rusqlite::Error>((newly_accepted, quota_stopped))
                     })
                     .await
@@ -410,13 +423,22 @@ pub async fn run_peer_worker(
                 }
             }
             Err(e) => {
+                failure_streak = failure_streak.saturating_add(1);
                 tracing::warn!(peer = %peer_url, error = %e, "sync call failed");
                 let peer_url_err = peer_url.clone();
-                let err_text = e.to_string();
+                let err_text: String = e.to_string().chars().take(300).collect();
                 let _ = state
                     .db
                     .write(move |c| {
-                        super::penalty::record_peer_error(c, &peer_url_err, now, &err_text)
+                        c.execute(
+                            "INSERT INTO sync_peers (url, last_seen_at, last_error, last_error_at)
+                             VALUES (?1, ?2, ?3, ?4)
+                             ON CONFLICT(url) DO UPDATE SET
+                               last_seen_at = excluded.last_seen_at,
+                               last_error = excluded.last_error,
+                               last_error_at = excluded.last_error_at",
+                            rusqlite::params![peer_url_err, now, err_text, now],
+                        )
                     })
                     .await;
             }
@@ -468,6 +490,15 @@ mod tests {
             "sig": hex::encode(sig.to_bytes()),
         });
         (val, digest)
+    }
+
+    #[test]
+    fn backoff_doubles_to_cap() {
+        assert_eq!(backoff_delay(0), Duration::from_secs(5));
+        assert_eq!(backoff_delay(1), Duration::from_secs(10));
+        assert_eq!(backoff_delay(3), Duration::from_secs(40));
+        assert_eq!(backoff_delay(6), Duration::from_secs(300));
+        assert_eq!(backoff_delay(100), Duration::from_secs(300));
     }
 
     #[tokio::test]

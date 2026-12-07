@@ -25,7 +25,6 @@ pub struct SyncResponse {
     pub sub_ranges: Vec<RangeSummary>,
     pub missing_blobs: Vec<String>,
     pub battery: BatterySectionResponse,
-    pub peer: PeerSectionResponse,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -41,11 +40,6 @@ pub struct BatterySectionResponse {
     pub regen_per_sec: f64,
     pub cost: f64,
     pub retry_after_s: u64,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
-pub struct PeerSectionResponse {
-    pub next_poll_after_ms: u64,
 }
 
 /// Upper bounds mirroring what an honest rabta peer can send in one
@@ -185,9 +179,6 @@ mod tests {
                 regen_per_sec: 0.0,
                 cost: 0.0,
                 retry_after_s: 0,
-            },
-            peer: PeerSectionResponse {
-                next_poll_after_ms: 0,
             },
         }
     }

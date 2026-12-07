@@ -4,7 +4,8 @@ use rusqlite::{Connection, OptionalExtension, params};
 /// Sync request budget. Hardcoded — not a config knob.
 pub const SYNC_BATTERY_MAX: f64 = 1_000_000.0;
 
-// Ingress cost model: simple unit costs, no penalty surcharges.
+// Ingress cost model: simple flat unit costs. Admission and charging
+// are the battery's job alone; there is no per-peer rating.
 pub const EVENT_COST: f64 = 1.0;
 pub const BLOB_COST: f64 = 100.0;
 pub const PUSH_MULTIPLIER: f64 = 1.0;
@@ -100,7 +101,7 @@ pub struct ReconcileWork {
 }
 
 impl ReconcileWork {
-    pub fn compute_cost(&self, _penalty: f64) -> f64 {
+    pub fn compute_cost(&self) -> f64 {
         ((self.plain_events + self.blob_events) as f64 * EVENT_COST
             + self.ranges_evaluated as f64 * RANGE_EVAL_COST
             + self.events_served as f64 * EVENT_SERVE_COST)
@@ -259,7 +260,7 @@ mod tests {
             events_served: 10,
         };
         assert_eq!(
-            work.compute_cost(1.0),
+            work.compute_cost(),
             3.0 * EVENT_COST + 4.0 * RANGE_EVAL_COST + 10.0 * EVENT_SERVE_COST
         );
         const {

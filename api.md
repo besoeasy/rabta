@@ -176,16 +176,14 @@ Writes cost battery. `STORAGE` bounds capacity and TTL bounds time; evicted data
 | Regeneration | `REGEN` per second (random 1000–4000 if unset), lazy, capped at the tank |
 | Event price | 1 unit |
 | Blob price | 100 units |
-| Push surcharge | ×10, further scaled by the sending peer's penalty |
+| Sync request | 10 units + 25 per range evaluated + 1 per event served or pushed (flat; no per-peer multiplier) |
 | Duplicates | Free |
 
 | Tier | When | Effect |
 | --- | --- | --- |
 | `readwrite` | battery ≥ 750,000 | Everything is admitted. |
 | `sync_disabled` | battery < 750,000 | Peer sync is refused in both directions; local writes and reads work. |
-| `read_only` | battery < 100 | Every write is refused with `429 battery_empty` + `Retry-After`. |
-
-Recovery waits until the battery climbs 1,000 units above a floor, so a node at the boundary does not flap.
+| `read_only` | battery ≤ 0 | Every write is refused with `429 battery_empty` + `Retry-After`. |
 
 ## Limits
 

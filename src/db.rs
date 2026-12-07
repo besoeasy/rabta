@@ -356,15 +356,11 @@ CREATE TABLE IF NOT EXISTS sync_meta (
 );
 
 CREATE TABLE IF NOT EXISTS sync_peers (
-  url              TEXT PRIMARY KEY,
-  penalty          REAL    NOT NULL DEFAULT 1.0,
-  penalty_at       INTEGER NOT NULL DEFAULT 0,
-  strikes          INTEGER NOT NULL DEFAULT 0,
-  next_poll_at     INTEGER NOT NULL DEFAULT 0,
-  last_seen_at     INTEGER NOT NULL DEFAULT 0,
-  last_success_at  INTEGER,
-  last_error       TEXT,
-  last_error_at    INTEGER
+  url             TEXT PRIMARY KEY,
+  last_seen_at    INTEGER NOT NULL DEFAULT 0,
+  last_success_at INTEGER,
+  last_error      TEXT,
+  last_error_at   INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS peer_battery (
@@ -412,9 +408,7 @@ fn ensure_peer_last_seen(c: &Connection) -> rusqlite::Result<()> {
         "UPDATE sync_peers
             SET last_seen_at = MAX(
                 COALESCE(last_success_at, 0),
-                COALESCE(last_error_at, 0),
-                COALESCE(penalty_at, 0),
-                COALESCE(next_poll_at, 0)
+                COALESCE(last_error_at, 0)
             )
           WHERE last_seen_at = 0",
         [],
@@ -482,16 +476,12 @@ mod tests {
         c.execute_batch(
             "CREATE TABLE sync_peers (
                 url TEXT PRIMARY KEY,
-                penalty REAL NOT NULL DEFAULT 1.0,
-                penalty_at INTEGER NOT NULL DEFAULT 0,
-                strikes INTEGER NOT NULL DEFAULT 0,
-                next_poll_at INTEGER NOT NULL DEFAULT 0,
                 last_success_at INTEGER,
                 last_error TEXT,
                 last_error_at INTEGER
             );
-            INSERT INTO sync_peers (url, penalty_at, next_poll_at, last_success_at)
-            VALUES ('https://old.example', 100, 200, 150);",
+            INSERT INTO sync_peers (url, last_success_at, last_error, last_error_at)
+            VALUES ('https://old.example', 150, 'boom', 180);",
         )
         .unwrap();
 
@@ -504,7 +494,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(
-            seen, 200,
+            seen, 180,
             "migration should preserve the latest old timestamp"
         );
 

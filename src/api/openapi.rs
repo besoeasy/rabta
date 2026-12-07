@@ -1138,7 +1138,6 @@ pub fn spec() -> Value {
                         "last_success_at",
                         "last_error",
                         "last_error_at",
-                        "next_poll_at",
                         "battery"
                     ],
                     "properties": {
@@ -1154,11 +1153,6 @@ pub fn spec() -> Value {
                         "last_error_at": {
                             "type": ["integer", "null"],
                             "description": "Unix seconds of the last error, or null."
-                        },
-                        "next_poll_at": {
-                            "type": "integer",
-                            "format": "int64",
-                            "description": "Unix seconds when this peer is next eligible for a poll."
                         },
                         "battery": {
                             "type": ["object", "null"],

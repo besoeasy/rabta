@@ -266,15 +266,15 @@ pub async fn node(State(n): State<AppState>) -> Json<serde_json::Value> {
 
             let mut items = Vec::new();
             if let Ok(mut stmt) = c.prepare(
-                "SELECT p.url, p.last_success_at, p.last_error, p.last_error_at, p.next_poll_at,
+                "SELECT p.url, p.last_success_at, p.last_error, p.last_error_at,
                         b.remaining, b.max, b.updated_at
                  FROM sync_peers p
                  LEFT JOIN peer_battery b ON b.url = p.url
                  ORDER BY p.url",
             ) && let Ok(rows) = stmt.query_map([], |r| {
-                let remaining = r.get::<_, Option<f64>>(5)?;
-                let max = r.get::<_, Option<f64>>(6)?;
-                let updated_at = r.get::<_, Option<i64>>(7)?;
+                let remaining = r.get::<_, Option<f64>>(4)?;
+                let max = r.get::<_, Option<f64>>(5)?;
+                let updated_at = r.get::<_, Option<i64>>(6)?;
                 let battery = match (remaining, max, updated_at) {
                     (Some(remaining), Some(max), Some(updated_at)) => json!({
                         "remaining": remaining,
@@ -288,7 +288,6 @@ pub async fn node(State(n): State<AppState>) -> Json<serde_json::Value> {
                     "last_success_at": r.get::<_, Option<i64>>(1)?,
                     "last_error": r.get::<_, Option<String>>(2)?,
                     "last_error_at": r.get::<_, Option<i64>>(3)?,
-                    "next_poll_at": r.get::<_, i64>(4)?,
                     "battery": battery,
                 }))
             }) {
@@ -567,14 +566,9 @@ mod tests {
         let (n, dir) = test_state("stats-peers");
         n.db.write(|c| {
             c.execute(
-                "INSERT INTO sync_peers (url, penalty, strikes, last_success_at)
-                 VALUES (?1, ?2, ?3, ?4)",
-                rusqlite::params![
-                    "https://peer-a.example.com",
-                    1.5_f64,
-                    2_i64,
-                    1_700_000_000_i64
-                ],
+                "INSERT INTO sync_peers (url, last_success_at)
+                 VALUES (?1, ?2)",
+                rusqlite::params!["https://peer-a.example.com", 1_700_000_000_i64],
             )?;
             c.execute(
                 "INSERT INTO peer_battery (url, remaining, max, updated_at)

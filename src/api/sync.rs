@@ -11,10 +11,7 @@ use crate::sync::battery::{
     EVENT_COST, EVENT_SERVE_COST, RANGE_EVAL_COST, REQUEST_COST, SYNC_BATTERY_MAX, SYNC_FLOOR,
     refill_battery, refund_battery, reserve_battery,
 };
-use crate::sync::client::{
-    BatterySectionResponse, PeerSectionResponse, RejectedItem, SyncRequest, SyncResponse,
-};
-use crate::sync::penalty::{get_or_create_peer, poll_interval_ms, record_peer_clean};
+use crate::sync::client::{BatterySectionResponse, RejectedItem, SyncRequest, SyncResponse};
 use crate::sync::range::{RangeDiffResult, compute_range_summary, reconcile_ranges};
 
 pub async fn handle(State(n): State<AppState>, headers: HeaderMap, req: Request<Body>) -> Response {
@@ -76,7 +73,11 @@ async fn sync_inner(
                 // Authenticate peer and nonce
                 let peer_info = verify_sync_request(c, &headers, &body_bytes, now)?;
                 let peer_url = format!("peer:{}", peer_info.peer_key_hex);
-                let _peer_record = get_or_create_peer(c, &peer_url, now)?;
+                let _ = c.execute(
+                    "INSERT INTO sync_peers (url, last_seen_at) VALUES (?1, ?2)
+                     ON CONFLICT(url) DO UPDATE SET last_seen_at = excluded.last_seen_at",
+                    rusqlite::params![peer_url, now],
+                );
 
                 // Only sync if battery is >= 75%
                 let refill = refill_battery(c, now, SYNC_BATTERY_MAX, cfg.battery_regen_per_sec)
@@ -218,8 +219,6 @@ async fn sync_inner(
                 }
 
                 let final_cost = read_reserve + charged_events as f64 * EVENT_COST;
-                let _ = record_peer_clean(c, &peer_url, now);
-
                 Ok(WritePhaseResult {
                     accepted,
                     rejected,
@@ -284,8 +283,6 @@ async fn sync_inner(
     }
     let final_cost = write_res.final_cost - refund;
 
-    let next_poll_ms = poll_interval_ms(1.0);
-
     Ok(SyncResponse {
         epoch: read_res.local_epoch,
         accepted: write_res.accepted,
@@ -301,9 +298,6 @@ async fn sync_inner(
             regen_per_sec: n.cfg.battery_regen_per_sec,
             cost: final_cost,
             retry_after_s: 0,
-        },
-        peer: PeerSectionResponse {
-            next_poll_after_ms: next_poll_ms,
         },
     })
 }
