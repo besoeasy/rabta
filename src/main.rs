@@ -15,6 +15,7 @@ use std::net::SocketAddr;
 
 use axum::Router;
 use axum::routing::{get, head, post, put};
+use tower_http::timeout::TimeoutLayer;
 
 use api::AppState;
 use api::routes;
@@ -164,6 +165,16 @@ async fn main() {
 
 pub(crate) fn router(state: AppState) -> Router {
     let big = axum::extract::DefaultBodyLimit::disable();
+    // Backstop handler deadlines (body reads also have their own tighter
+    // deadlines). The blob upload route is exempt: stage_body enforces a
+    // deadline scaled to the blob size, which a flat layer would cut off
+    // for slow links.
+    let make_timeout = || {
+        TimeoutLayer::with_status_code(
+            axum::http::StatusCode::REQUEST_TIMEOUT,
+            std::time::Duration::from_secs(60),
+        )
+    };
 
     let v1 = Router::new()
         .route(routes::HEALTH, get(api::misc::health))
@@ -178,9 +189,16 @@ pub(crate) fn router(state: AppState) -> Router {
         .route(routes::EVENTS_COUNT, get(api::events::count_get))
         .route(routes::EVENT_BY_ID, get(api::events::get_one))
         .route(routes::EVENT_SIZE, get(api::events::size))
-        .route(routes::BLOBS, put(api::blobs_api::put).layer(big))
         .route(routes::BLOB_BY_HASH, get(api::blob_get::get))
-        .route(routes::BLOB_BY_HASH, head(api::blob_get::head));
+        .route(routes::BLOB_BY_HASH, head(api::blob_get::head))
+        .layer(make_timeout())
+        .merge(Router::new().route(routes::BLOBS, put(api::blobs_api::put).layer(big)));
+
+    // Peer replication lives outside the public API prefix on purpose: it is
+    // an internal node-to-node protocol, not a client or agent API.
+    let sync_router = Router::new()
+        .route(routes::SYNC, post(api::sync::handle).layer(big))
+        .layer(make_timeout());
 
     let node_id = state.identity.node_id_hex();
     Router::new()
@@ -188,9 +206,7 @@ pub(crate) fn router(state: AppState) -> Router {
         .route("/ui/{*path}", get(api::misc::ui_asset))
         .route(routes::INDEX, get(api::misc::api_index))
         .route(routes::OPENAPI, get(api::openapi::serve))
-        // Peer replication lives outside the public API prefix on purpose: it is
-        // an internal node-to-node protocol, not a client or agent API.
-        .route(routes::SYNC, post(api::sync::handle).layer(big))
+        .merge(sync_router)
         .nest(routes::PREFIX, v1)
         .with_state(state)
         .layer(axum::middleware::from_fn_with_state(

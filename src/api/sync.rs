@@ -15,9 +15,15 @@ use crate::sync::client::{BatterySectionResponse, RejectedItem, SyncRequest, Syn
 use crate::sync::range::{RangeDiffResult, compute_range_summary, reconcile_ranges};
 
 pub async fn handle(State(n): State<AppState>, headers: HeaderMap, req: Request<Body>) -> Response {
-    let bytes = match axum::body::to_bytes(req.into_body(), crate::sync::MAX_SYNC_WIRE).await {
-        Ok(b) => b.to_vec(),
-        Err(_) => return ApiError::too_large("sync payload exceeds wire cap").into_response(),
+    let bytes = match tokio::time::timeout(
+        SYNC_BODY_TIMEOUT,
+        axum::body::to_bytes(req.into_body(), crate::sync::MAX_SYNC_WIRE),
+    )
+    .await
+    {
+        Ok(Ok(b)) => b.to_vec(),
+        Ok(Err(_)) => return ApiError::too_large("sync payload exceeds wire cap").into_response(),
+        Err(_) => return ApiError::timeout().into_response(),
     };
 
     match sync_inner(n, headers, bytes).await {
@@ -29,6 +35,11 @@ pub async fn handle(State(n): State<AppState>, headers: HeaderMap, req: Request<
 /// Max events served to a peer in one response (matches the response
 /// validation cap in `sync::client`); also the serve reserve basis.
 const MAX_PULL_PER_RESPONSE: usize = 100;
+
+/// Overall deadline for reading a peer's request body. Peers send up to
+/// the wire cap (2 MiB) and our own client allows 30s end-to-end, so 60s
+/// is generous for honest peers while bounding trickle stalls.
+const SYNC_BODY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
 struct WritePhaseResult {
     accepted: usize,

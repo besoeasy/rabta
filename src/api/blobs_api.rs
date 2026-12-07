@@ -59,15 +59,32 @@ async fn put_inner(n: AppState, req: Request<Body>) -> ApiResult<Response> {
     respond_stored(&n, staged).await
 }
 
+/// Overall staging deadline for one upload, scaled to the largest blob
+/// this node accepts at a 10 KiB/s floor (plus one idle window). The
+/// per-frame idle timeout alone would let a trickling client hold a
+/// governor slot and its byte reservation forever; this bounds the
+/// total hold while still allowing genuinely slow links to finish a
+/// max-size blob.
+fn upload_deadline(max_single_blob: u64) -> std::time::Duration {
+    let by_size = max_single_blob / (10 * 1024) + blobs::UPLOAD_IDLE_TIMEOUT.as_secs();
+    std::time::Duration::from_secs(by_size.max(60))
+}
+
 /// Stream one raw body into a verified temp file. Shared by the upload door
 /// and the blob reconciler.
 pub(crate) async fn stage_body(n: &AppState, mut body: Body) -> ApiResult<Staged> {
     use axum::body::HttpBody;
     let mut sink = BlobSink::start(&n.uploads, &n.cfg.data_dir, n.cfg.max_single_blob).await?;
+    let deadline = tokio::time::Instant::now() + upload_deadline(n.cfg.max_single_blob);
 
     loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            sink.discard();
+            return Err(ApiError::timeout());
+        }
         let next = tokio::time::timeout(
-            blobs::UPLOAD_IDLE_TIMEOUT,
+            remaining.min(blobs::UPLOAD_IDLE_TIMEOUT),
             std::future::poll_fn(|cx| std::pin::Pin::new(&mut body).poll_frame(cx)),
         )
         .await;
@@ -169,6 +186,20 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("rabta-{tag}-{}-{nanos}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn upload_deadline_scales_with_blob_size_and_has_a_floor() {
+        // Floor for tiny blobs.
+        assert_eq!(upload_deadline(1), std::time::Duration::from_secs(60));
+        assert_eq!(upload_deadline(1024), std::time::Duration::from_secs(60));
+        // 20 MiB at 10 KiB/s = 2048s + one 30s idle window.
+        assert_eq!(
+            upload_deadline(20 * 1024 * 1024),
+            std::time::Duration::from_secs(2048 + 30)
+        );
+        // Monotonic in blob size.
+        assert!(upload_deadline(2_000_000) < upload_deadline(20_000_000));
     }
 
     /// An empty upload is refused before staging. A 0-byte blob would be a

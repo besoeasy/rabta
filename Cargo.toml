@@ -9,6 +9,7 @@ keywords = ["local-first", "self-hosted", "peer-sync", "event-store", "encrypted
 
 [dependencies]
 axum = { version = "0.8" }
+tower-http = { version = "0.6", features = ["timeout"] }
 tokio = { version = "1", features = ["full"] }
 tokio-util = { version = "0.7", features = ["io"] }
 serde = { version = "1", features = ["derive"] }
