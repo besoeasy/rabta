@@ -109,7 +109,16 @@ impl ApiError {
         ApiError::new(StatusCode::NOT_FOUND, "not_found", msg)
     }
     pub fn internal(msg: impl Into<String>) -> ApiError {
-        ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", msg)
+        // Callers pass diagnostic detail (usually raw storage errors) for
+        // the server log; clients only ever see the generic message —
+        // raw rusqlite text would leak schema/constraint internals.
+        let detail = msg.into();
+        tracing::error!("internal error: {detail}");
+        ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal",
+            "internal server error",
+        )
     }
 }
 
@@ -122,7 +131,7 @@ impl IntoResponse for ApiError {
 
 impl From<rusqlite::Error> for ApiError {
     fn from(e: rusqlite::Error) -> Self {
-        tracing::error!("sqlite error: {e}");
+        // internal() logs the detail server-side and keeps it off the wire.
         ApiError::internal(format!("storage failure: {e}"))
     }
 }
@@ -130,5 +139,21 @@ impl From<rusqlite::Error> for ApiError {
 impl std::fmt::Display for ApiError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{} [{}/{}]", self.message, self.status, self.code)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn internal_errors_are_generic_on_the_wire() {
+        let e = ApiError::internal("storage failure: no such table: events");
+        assert_eq!(e.code, "internal");
+        assert_eq!(e.message, "internal server error");
+
+        let from_sqlite = ApiError::from(rusqlite::Error::InvalidQuery);
+        assert_eq!(from_sqlite.message, "internal server error");
+        assert!(!from_sqlite.message.contains("storage failure"));
     }
 }

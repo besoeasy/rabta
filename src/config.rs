@@ -142,9 +142,7 @@ impl Config {
         let sync_nodes = resolve_sync_nodes(var_or_err("SYNC", &env_file_settings));
 
         let battery_regen_per_sec = match var_or_err("REGEN", &env_file_settings) {
-            Some(s) if !s.trim().is_empty() => {
-                s.trim().parse::<f64>().unwrap_or_else(|_| random_regen())
-            }
+            Some(s) if !s.trim().is_empty() => parse_regen(s.trim()),
             _ => random_regen(),
         };
 
@@ -188,7 +186,15 @@ fn env_or(name: &str, default: &str) -> String {
 
 /// `/data/config.env`: `KEY=VALUE` lines, `#` comments, blank lines ignored.
 /// Never executed as a shell script; pure textual key/value parsing.
+/// Malformed lines and unknown keys refuse to boot rather than being
+/// silently ignored — a typo'd `port=` must not quietly boot on defaults.
 fn read_env_file(path: PathBuf) -> HashMap<String, String> {
+    // DATA and RUST_LOG are consumed from the process environment only;
+    // they are accepted here for compatibility but have no effect from
+    // the file (the file's location already depends on DATA).
+    const KNOWN_SETTINGS: [&str; 8] = [
+        "PORT", "DATA", "STORAGE", "POLICY", "SYNC", "REGEN", "BITCOIN", "RUST_LOG",
+    ];
     let mut map = HashMap::new();
     let Ok(body) = std::fs::read_to_string(&path) else {
         return map;
@@ -199,14 +205,42 @@ fn read_env_file(path: PathBuf) -> HashMap<String, String> {
             continue;
         }
         let Some((k, v)) = line.split_once('=') else {
-            continue;
+            panic!(
+                "{}: malformed line, expected KEY=VALUE: {line:?}",
+                path.display()
+            );
         };
-        map.insert(k.trim().to_string(), v.trim().to_string());
+        let k = k.trim();
+        if !KNOWN_SETTINGS.contains(&k) {
+            panic!(
+                "{}: unknown setting {k:?} (known: {})",
+                path.display(),
+                KNOWN_SETTINGS.join(", ")
+            );
+        }
+        // Strip inline comments (" #..."). No consumed setting's value can
+        // legitimately contain " #": sizes, ports, URLs, JSON policy
+        // rules, and addresses are all #-free.
+        let v = v.split(" #").next().unwrap_or(v).trim();
+        map.insert(k.to_string(), v.to_string());
     }
     if !map.is_empty() {
         tracing::info!("loaded {} settings from {}", map.len(), path.display());
     }
     map
+}
+
+/// Parse an operator-supplied REGEN value. Invalid values refuse to boot
+/// (the config contract): a typo must not silently become a random rate,
+/// and non-finite/non-positive values would poison battery arithmetic.
+fn parse_regen(s: &str) -> f64 {
+    let v: f64 = s
+        .parse()
+        .unwrap_or_else(|_| panic!("REGEN: invalid number {s:?}"));
+    if !v.is_finite() || v <= 0.0 {
+        panic!("REGEN: must be finite and greater than zero, got {s:?}");
+    }
+    v
 }
 
 fn random_regen() -> f64 {
@@ -391,6 +425,76 @@ mod tests {
         assert!(parse_size("1e309").is_err());
         assert!(parse_size("18446744073709551616").is_err());
         assert!(parse_size("1e18TB").is_err());
+    }
+
+    #[test]
+    fn regen_parsing_accepts_positive_finite_values() {
+        assert_eq!(parse_regen("2500"), 2500.0);
+        assert_eq!(parse_regen("0.5"), 0.5);
+        assert_eq!(parse_regen("1e3"), 1000.0);
+    }
+
+    #[test]
+    #[should_panic(expected = "REGEN: invalid number")]
+    fn regen_parsing_rejects_garbage() {
+        parse_regen("fast");
+    }
+
+    #[test]
+    #[should_panic(expected = "REGEN: must be finite")]
+    fn regen_parsing_rejects_non_finite() {
+        parse_regen("NaN");
+    }
+
+    #[test]
+    #[should_panic(expected = "REGEN: must be finite")]
+    fn regen_parsing_rejects_infinity() {
+        parse_regen("inf");
+    }
+
+    #[test]
+    #[should_panic(expected = "REGEN: must be finite")]
+    fn regen_parsing_rejects_zero_and_negative() {
+        parse_regen("-1");
+    }
+
+    fn write_env_file(tag: &str, body: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let path = std::env::temp_dir()
+            .join(format!("rabta-{tag}-{}-{nanos}", std::process::id()))
+            .with_extension("env");
+        std::fs::write(&path, body).unwrap();
+        path
+    }
+
+    #[test]
+    fn env_file_parses_known_keys_and_strips_inline_comments() {
+        let path = write_env_file(
+            "env-ok",
+            "# a comment\nPORT=4321 # production\n\nSTORAGE=20GB\nREGEN=2500\n",
+        );
+        let map = read_env_file(path.clone());
+        assert_eq!(map.get("PORT").map(String::as_str), Some("4321"));
+        assert_eq!(map.get("STORAGE").map(String::as_str), Some("20GB"));
+        assert_eq!(map.get("REGEN").map(String::as_str), Some("2500"));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    #[should_panic(expected = "unknown setting")]
+    fn env_file_rejects_unknown_keys() {
+        let path = write_env_file("env-unknown", "port=4321\n");
+        let _ = read_env_file(path);
+    }
+
+    #[test]
+    #[should_panic(expected = "malformed line")]
+    fn env_file_rejects_malformed_lines() {
+        let path = write_env_file("env-malformed", "PORT 4321\n");
+        let _ = read_env_file(path);
     }
 
     #[test]
