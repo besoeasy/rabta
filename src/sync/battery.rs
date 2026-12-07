@@ -9,10 +9,13 @@ pub const EVENT_COST: f64 = 1.0;
 pub const BLOB_COST: f64 = 100.0;
 pub const PUSH_MULTIPLIER: f64 = 1.0;
 
-// Read-side serve protection (per sync request)
-pub const REQUEST_COST: f64 = 0.0;
-pub const RANGE_EVAL_COST: f64 = 0.0;
-pub const EVENT_SERVE_COST: f64 = 0.0;
+// Read-side serve protection (per sync request). Non-zero so ranged
+// reconciliation and event serving are never free: at the minimum regen
+// (~1000/s) a peer can sustain only a handful of full-range scans per
+// second, and the burst budget above the 75% floor bounds the rest.
+pub const REQUEST_COST: f64 = 10.0;
+pub const RANGE_EVAL_COST: f64 = 25.0;
+pub const EVENT_SERVE_COST: f64 = 1.0;
 
 // Sync is only permitted at or above 75% battery capacity.
 pub const SYNC_FLOOR: f64 = SYNC_BATTERY_MAX * 0.75; // 750,000
@@ -98,7 +101,10 @@ pub struct ReconcileWork {
 
 impl ReconcileWork {
     pub fn compute_cost(&self, _penalty: f64) -> f64 {
-        ((self.plain_events + self.blob_events) as f64 * EVENT_COST).ceil()
+        ((self.plain_events + self.blob_events) as f64 * EVENT_COST
+            + self.ranges_evaluated as f64 * RANGE_EVAL_COST
+            + self.events_served as f64 * EVENT_SERVE_COST)
+            .ceil()
     }
 }
 
@@ -242,5 +248,22 @@ mod tests {
             .unwrap();
         assert_eq!(remaining, 700_000.0);
         assert!(remaining < SYNC_FLOOR);
+    }
+
+    #[test]
+    fn compute_cost_charges_ranges_and_serves() {
+        let work = ReconcileWork {
+            plain_events: 2,
+            blob_events: 1,
+            ranges_evaluated: 4,
+            events_served: 10,
+        };
+        assert_eq!(
+            work.compute_cost(1.0),
+            3.0 * EVENT_COST + 4.0 * RANGE_EVAL_COST + 10.0 * EVENT_SERVE_COST
+        );
+        const {
+            assert!(REQUEST_COST > 0.0 && RANGE_EVAL_COST > 0.0 && EVENT_SERVE_COST > 0.0);
+        }
     }
 }

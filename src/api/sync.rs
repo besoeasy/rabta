@@ -8,7 +8,8 @@ use super::AppState;
 use crate::error::{ApiError, ApiResult};
 use crate::sync::auth::verify_sync_request;
 use crate::sync::battery::{
-    EVENT_COST, SYNC_BATTERY_MAX, SYNC_FLOOR, deduct_battery, refill_battery,
+    EVENT_COST, EVENT_SERVE_COST, RANGE_EVAL_COST, REQUEST_COST, SYNC_BATTERY_MAX, SYNC_FLOOR,
+    refill_battery, refund_battery, reserve_battery,
 };
 use crate::sync::client::{
     BatterySectionResponse, PeerSectionResponse, RejectedItem, SyncRequest, SyncResponse,
@@ -27,6 +28,10 @@ pub async fn handle(State(n): State<AppState>, headers: HeaderMap, req: Request<
         Err(e) => e.into_response(),
     }
 }
+
+/// Max events served to a peer in one response (matches the response
+/// validation cap in `sync::client`); also the serve reserve basis.
+const MAX_PULL_PER_RESPONSE: usize = 100;
 
 struct WritePhaseResult {
     accepted: usize,
@@ -63,6 +68,7 @@ async fn sync_inner(
             let headers = headers.clone();
             let body_bytes = body_bytes.clone();
             let push_events = sync_req.push_events.clone();
+            let range_count = sync_req.ranges.len();
             let cfg = n.cfg.clone();
             let state_clone = n.clone();
 
@@ -82,10 +88,36 @@ async fn sync_inner(
                     )));
                 }
 
-                // Ingest pushed events
+                // Charge the read side up front, before any range is
+                // evaluated: the request itself, one root evaluation plus
+                // one per requested range, and the worst-case serve. The
+                // unused serve reserve is refunded after the read phase.
+                let read_reserve = REQUEST_COST
+                    + (1 + range_count) as f64 * RANGE_EVAL_COST
+                    + MAX_PULL_PER_RESPONSE as f64 * EVENT_SERVE_COST;
+                reserve_battery(
+                    c,
+                    read_reserve,
+                    now,
+                    SYNC_BATTERY_MAX,
+                    cfg.battery_regen_per_sec,
+                )
+                .map_err(|retry| {
+                    ApiError::battery_empty(format!("sync battery exhausted; retry after {retry}s"))
+                })?;
+
+                // Ingest pushed events in one transaction (mirrors local
+                // ingest): per-event battery reserve + storage pressure
+                // check, so a rollback refunds every charge in the batch.
+                let tx = c
+                    .unchecked_transaction()
+                    .map_err(|e| ApiError::internal(format!("sync begin: {e}")))?;
                 let mut accepted = 0;
+                let mut charged_events = 0usize;
                 let mut rejected = Vec::new();
                 let mut all_missing_blobs = Vec::new();
+                let mut stored_ids: Vec<[u8; 32]> = Vec::new();
+                let mut quota_exhausted = false;
 
                 for ev_val in push_events {
                     let Ok(bytes) = serde_json::to_vec(&ev_val) else {
@@ -115,22 +147,60 @@ async fn sync_inner(
                         continue;
                     }
 
-                    // Record dedup only once the event is confirmed stored
-                    // (mirrors the worker pull path): recording before the
-                    // insert would cache the id on failure and silently
-                    // drop every retry until restart.
-                    match crate::store::events::insert_event(c, &parsed) {
+                    if quota_exhausted {
+                        rejected.push(RejectedItem {
+                            id: parsed.id_hex,
+                            code: "battery_empty".into(),
+                        });
+                        continue;
+                    }
+                    if reserve_battery(
+                        &tx,
+                        EVENT_COST,
+                        now,
+                        SYNC_BATTERY_MAX,
+                        cfg.battery_regen_per_sec,
+                    )
+                    .is_err()
+                    {
+                        quota_exhausted = true;
+                        rejected.push(RejectedItem {
+                            id: parsed.id_hex,
+                            code: "battery_empty".into(),
+                        });
+                        continue;
+                    }
+                    charged_events += 1;
+
+                    let claims =
+                        crate::store::events::new_claim_bytes(&tx, &parsed.blobs).unwrap_or(0);
+                    if let Err(e) = crate::store::reaper::event_pressure_check(
+                        &tx,
+                        &cfg,
+                        parsed.size as u64 + claims.max(0) as u64,
+                    ) {
+                        rejected.push(RejectedItem {
+                            id: parsed.id_hex,
+                            code: e.code.into(),
+                        });
+                        continue;
+                    }
+
+                    // Dedup is recorded only after the transaction commits
+                    // (collected in stored_ids): recording inside the tx
+                    // would poison the cache if the batch rolled back.
+                    match crate::store::events::insert_event(&tx, &parsed) {
                         Ok(true) => {
-                            state_clone.dedup.record(parsed.id);
+                            stored_ids.push(parsed.id);
                             if let Ok(missing) =
-                                crate::sync::blob::enqueue_missing_blobs(c, &parsed.blobs, now)
+                                crate::sync::blob::enqueue_missing_blobs(&tx, &parsed.blobs, now)
                             {
                                 all_missing_blobs.extend(missing);
                             }
                             accepted += 1;
                         }
                         Ok(false) => {
-                            state_clone.dedup.record(parsed.id);
+                            stored_ids.push(parsed.id);
                         }
                         Err(_e) => {
                             rejected.push(RejectedItem {
@@ -141,8 +211,13 @@ async fn sync_inner(
                     }
                 }
 
-                let final_cost = accepted as f64 * EVENT_COST;
-                let _ = deduct_battery(c, final_cost);
+                tx.commit()
+                    .map_err(|e| ApiError::internal(format!("sync commit: {e}")))?;
+                for id in stored_ids {
+                    state_clone.dedup.record(id);
+                }
+
+                let final_cost = read_reserve + charged_events as f64 * EVENT_COST;
                 let _ = record_peer_clean(c, &peer_url, now);
 
                 Ok(WritePhaseResult {
@@ -171,7 +246,7 @@ async fn sync_inner(
                     } else {
                         sync_req.ranges.clone()
                     };
-                    reconcile_ranges(c, now, &target_ranges, 100)?
+                    reconcile_ranges(c, now, &target_ranges, MAX_PULL_PER_RESPONSE)?
                 };
 
                 let ep: Option<Vec<u8>> = c
@@ -195,6 +270,20 @@ async fn sync_inner(
         .await
         .map_err(|e| ApiError::internal(format!("sync read error: {e}")))?;
 
+    // Refund the unused portion of the worst-case serve reserve: the peer
+    // only pays for events actually served in the read phase.
+    let served = read_res.range_diff.pull_events.len();
+    let refund =
+        (MAX_PULL_PER_RESPONSE - served.min(MAX_PULL_PER_RESPONSE)) as f64 * EVENT_SERVE_COST;
+    if refund > 0.0 {
+        let _ =
+            n.db.write(move |c| {
+                let _ = refund_battery(c, refund, SYNC_BATTERY_MAX);
+            })
+            .await;
+    }
+    let final_cost = write_res.final_cost - refund;
+
     let next_poll_ms = poll_interval_ms(1.0);
 
     Ok(SyncResponse {
@@ -210,7 +299,7 @@ async fn sync_inner(
             remaining: read_res.battery_remaining,
             max: SYNC_BATTERY_MAX,
             regen_per_sec: n.cfg.battery_regen_per_sec,
-            cost: write_res.final_cost,
+            cost: final_cost,
             retry_after_s: 0,
         },
         peer: PeerSectionResponse {
@@ -389,6 +478,49 @@ mod tests {
         let resp = push_once(event_val, "req-dedup-3").await;
         assert_eq!(resp.accepted, 0);
         assert!(resp.rejected.iter().any(|r| r.code == "duplicate"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn sync_request_charges_read_side_costs() {
+        let dir = temp_dir("sync-read-costs");
+        let n = test_state(&dir);
+        let now = crate::store::reaper::now();
+
+        let client_identity = crate::identity::NodeIdentity::from_seed(&[9u8; 32]);
+        let event_key = SigningKey::from_bytes(&[3u8; 32]);
+        let event_val = make_test_event(&event_key, "chat", now);
+
+        let req = SyncRequest {
+            epoch: "0".repeat(32),
+            root: RangeSummary {
+                start: 0,
+                end: i64::MAX,
+                count: 0,
+                digest: "0000000000000000".into(),
+            },
+            ranges: Vec::new(),
+            push_events: vec![event_val],
+            request_id: "req-costs".into(),
+        };
+        let body_bytes = serde_json::to_vec(&req).unwrap();
+        let headers = headers_to_map(create_signed_headers(&client_identity, &body_bytes, now));
+        let resp = sync_inner(n.clone(), headers, body_bytes).await.unwrap();
+
+        assert_eq!(resp.accepted, 1);
+        assert_eq!(
+            resp.pull_events.len(),
+            1,
+            "server serves the pushed event back to the empty client"
+        );
+        // REQUEST_COST + 1 root evaluation + 1 served + 1 pushed event;
+        // the unused worst-case serve reserve is refunded.
+        let expected = crate::sync::battery::REQUEST_COST
+            + crate::sync::battery::RANGE_EVAL_COST
+            + crate::sync::battery::EVENT_SERVE_COST
+            + crate::sync::battery::EVENT_COST;
+        assert_eq!(resp.battery.cost, expected);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

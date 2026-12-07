@@ -159,10 +159,16 @@ pub async fn run_peer_worker(
                     .db
                     .write(move |c| {
                         let battery_now = battery::refill_battery(c, now, SYNC_BATTERY_MAX, regen)?;
-                        let quota_stopped = !battery_now.sync_admitted();
+                        let mut quota_stopped = !battery_now.sync_admitted();
                         let mut newly_accepted = 0;
 
                         if !quota_stopped {
+                            // Ingest inside one transaction with per-event
+                            // battery reserve + pressure check (mirrors local
+                            // ingest): rollback refunds the batch's charges,
+                            // and dedup is recorded only after commit.
+                            let tx = c.unchecked_transaction()?;
+                            let mut stored_ids: Vec<[u8; 32]> = Vec::new();
                             for ev_val in events_to_ingest {
                                 let Ok(bytes) = serde_json::to_vec(&ev_val) else {
                                     continue;
@@ -177,25 +183,51 @@ pub async fn run_peer_worker(
                                     continue;
                                 }
 
-                                match crate::store::events::insert_event(c, &parsed) {
+                                if battery::reserve_battery(
+                                    &tx,
+                                    EVENT_COST,
+                                    now,
+                                    SYNC_BATTERY_MAX,
+                                    regen,
+                                )
+                                .is_err()
+                                {
+                                    quota_stopped = true;
+                                    break;
+                                }
+
+                                let claims =
+                                    crate::store::events::new_claim_bytes(&tx, &parsed.blobs)
+                                        .unwrap_or(0);
+                                if crate::store::reaper::event_pressure_check(
+                                    &tx,
+                                    &state_clone.cfg,
+                                    parsed.size as u64 + claims.max(0) as u64,
+                                )
+                                .is_err()
+                                {
+                                    break;
+                                }
+
+                                match crate::store::events::insert_event(&tx, &parsed) {
                                     Ok(true) => {
-                                        state_clone.dedup.record(parsed.id);
+                                        stored_ids.push(parsed.id);
                                         let _ = super::blob::enqueue_missing_blobs(
-                                            c,
+                                            &tx,
                                             &parsed.blobs,
                                             now,
                                         );
                                         newly_accepted += 1;
                                     }
                                     Ok(false) => {
-                                        state_clone.dedup.record(parsed.id);
+                                        stored_ids.push(parsed.id);
                                     }
                                     Err(_) => {}
                                 }
                             }
-                            if newly_accepted > 0 {
-                                let _ =
-                                    battery::deduct_battery(c, newly_accepted as f64 * EVENT_COST);
+                            tx.commit()?;
+                            for id in stored_ids {
+                                state_clone.dedup.record(id);
                             }
                         }
 
