@@ -43,6 +43,16 @@ const READER_POOL_MAX: usize = 64;
 /// to the writer instead of waiting on the condvar forever.
 const READER_WAIT: Duration = Duration::from_secs(5);
 
+/// Lock a mutex, recovering from poisoning instead of panicking.
+///
+/// A panic while a guard was held leaves the mutex poisoned; with a plain
+/// `.expect()` every later lock would panic too, so one bad request could take
+/// down all reads until restart. The pool state is just counters and a list, so
+/// a poisoned guard is still safe to use.
+fn lock_ignoring_poison<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 impl ReaderPool {
     fn new(path: PathBuf, connections: Vec<Connection>) -> ReaderPool {
         let open = connections.len();
@@ -59,7 +69,7 @@ impl ReaderPool {
 
     fn acquire(self: &Arc<Self>) -> rusqlite::Result<ReaderGuard> {
         loop {
-            let mut state = self.state.lock().expect("db reader mutex poisoned");
+            let mut state = lock_ignoring_poison(&self.state);
             if let Some(conn) = state.idle.pop() {
                 return Ok(ReaderGuard {
                     pool: Arc::clone(self),
@@ -77,7 +87,7 @@ impl ReaderPool {
                         });
                     }
                     Err(e) => {
-                        let mut state = self.state.lock().expect("db reader mutex poisoned");
+                        let mut state = lock_ignoring_poison(&self.state);
                         state.open -= 1;
                         self.available.notify_one();
                         return Err(e);
@@ -87,7 +97,7 @@ impl ReaderPool {
             let (state, timed_out) = self
                 .available
                 .wait_timeout(state, READER_WAIT)
-                .expect("db reader condvar poisoned");
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             if timed_out.timed_out() {
                 drop(state);
                 return Err(rusqlite::Error::SqliteFailure(
@@ -99,7 +109,7 @@ impl ReaderPool {
     }
 
     fn release(&self, conn: Connection) {
-        let mut state = self.state.lock().expect("db reader mutex poisoned");
+        let mut state = lock_ignoring_poison(&self.state);
         state.idle.push(conn);
         self.available.notify_one();
     }
@@ -529,6 +539,24 @@ mod tests {
             3,
             "claimed counter was zeroed"
         );
+    }
+
+    /// A panic that poisons the pool lock must not make every later read panic.
+    #[test]
+    fn reader_pool_lock_recovers_after_a_panic() {
+        let state = Arc::new(Mutex::new(0u32));
+        let poisoner = Arc::clone(&state);
+        let joined = std::thread::spawn(move || {
+            let _guard = poisoner.lock().unwrap();
+            panic!("poison the pool mutex");
+        })
+        .join();
+        assert!(joined.is_err(), "the helper thread should have panicked");
+        assert!(state.lock().is_err(), "mutex should be poisoned");
+
+        // The poisoned guard is recovered instead of panicking.
+        *lock_ignoring_poison(&state) += 1;
+        assert_eq!(*lock_ignoring_poison(&state), 1);
     }
 
     fn temp_dir(tag: &str) -> std::path::PathBuf {
