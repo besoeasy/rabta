@@ -25,7 +25,7 @@ pub async fn run_peer_worker(
 
     tracing::info!(peer = %peer_url, "started sync worker for peer");
 
-    loop {
+    'worker: loop {
         tokio::select! {
             _ = tokio::time::sleep(backoff_delay(failure_streak)) => {},
             _ = shutdown_rx.changed() => {
@@ -157,9 +157,15 @@ pub async fn run_peer_worker(
             request_id: format!("req-{}", now),
         };
 
-        // 4. Send sync request to peer
-        match client.send_sync(&peer_url, &req, now).await {
-            Ok(resp) => {
+        // 4. Send sync request to peer (abortable at shutdown so the worker
+        // drains promptly instead of riding out the client timeout).
+        let send_result = tokio::select! {
+            res = client.send_sync(&peer_url, &req, now) => Some(res),
+            _ = shutdown_rx.changed() => None,
+        };
+        match send_result {
+            None => break 'worker,
+            Some(Ok(resp)) => {
                 failure_streak = 0;
                 let peer_battery_remaining = resp.battery.remaining;
                 let peer_battery_max = resp.battery.max;
@@ -328,14 +334,26 @@ pub async fn run_peer_worker(
                             .write(move |c| super::blob::mark_blob_downloading(c, &hash))
                             .await;
 
-                        let dl_res = super::blob::download_blob(
-                            client.http(),
-                            &peer_url,
-                            &hash,
-                            &state.cfg.data_dir,
-                            state.cfg.max_single_blob,
-                        )
-                        .await;
+                        let dl_res = tokio::select! {
+                            res = super::blob::download_blob(
+                                client.http(),
+                                &peer_url,
+                                &hash,
+                                &state.cfg.data_dir,
+                                state.cfg.max_single_blob,
+                            ) => res,
+                            _ = shutdown_rx.changed() => {
+                                // Requeue instead of stranding the row in
+                                // 'downloading' (boot reset is the backstop
+                                // if the process exits before this lands).
+                                let h = item.hash;
+                                let _ = state
+                                    .db
+                                    .write(move |c| super::blob::mark_blob_failed(c, &h, now))
+                                    .await;
+                                break 'worker;
+                            }
+                        };
 
                         match dl_res {
                             Ok(tmp_path) => {
@@ -413,16 +431,19 @@ pub async fn run_peer_worker(
                         tracing::warn!(peer = %peer_url, hash = %missing_hex, "peer suggested a malformed blob hash; skipping");
                         continue;
                     };
-                    let _ = super::blob::upload_blob(
-                        client.http(),
-                        &peer_url,
-                        &hash,
-                        &state.cfg.data_dir,
-                    )
-                    .await;
+                    let uploaded = tokio::select! {
+                        res = super::blob::upload_blob(
+                            client.http(),
+                            &peer_url,
+                            &hash,
+                            &state.cfg.data_dir,
+                        ) => res,
+                        _ = shutdown_rx.changed() => break 'worker,
+                    };
+                    let _ = uploaded;
                 }
             }
-            Err(e) => {
+            Some(Err(e)) => {
                 failure_streak = failure_streak.saturating_add(1);
                 tracing::warn!(peer = %peer_url, error = %e, "sync call failed");
                 let peer_url_err = peer_url.clone();

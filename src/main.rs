@@ -70,6 +70,17 @@ async fn main() {
         tracing::error!("blob boot hygiene: {e}");
     }
 
+    // Downloads interrupted by a previous exit sit in 'downloading' forever
+    // (only 'pending' is ever selected): requeue them with backoff.
+    match database
+        .write(|c| sync::blob::reset_interrupted_downloads(c, store::reaper::now()))
+        .await
+    {
+        Ok(0) => {}
+        Ok(n) => tracing::info!(reset = n, "requeued interrupted blob downloads"),
+        Err(e) => tracing::error!("reset interrupted downloads: {e}"),
+    }
+
     // Apply expiry + watermark immediately instead of waiting one interval.
     store::reaper::reaper_tick(&database, cfg.clone()).await;
 
@@ -91,6 +102,7 @@ async fn main() {
         }
     }
 
+    let mut worker_handles = Vec::new();
     if !cfg.sync_nodes.is_empty() {
         tracing::info!(
             nodes = cfg.sync_nodes.len(),
@@ -99,28 +111,37 @@ async fn main() {
         for peer in cfg.sync_nodes.clone() {
             let st = state.clone();
             let rx = shutdown_rx.clone();
-            tokio::spawn(async move {
+            worker_handles.push(tokio::spawn(async move {
                 sync::worker::run_peer_worker(st, peer, rx).await;
-            });
+            }));
         }
     }
 
     let app = router(state.clone());
 
     // Reaper: expiry sweep (Layer 1) + pressure cleanup every 5 minutes.
-    {
+    let reaper_handle = {
         let db = database.clone();
         let rcfg = cfg.clone();
+        let mut rx = shutdown_rx.clone();
         tokio::spawn(async move {
             let start = tokio::time::Instant::now() + store::reaper::REAPER_INTERVAL;
             let mut ticker = tokio::time::interval_at(start, store::reaper::REAPER_INTERVAL);
             ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             loop {
-                ticker.tick().await;
-                store::reaper::reaper_tick(&db, rcfg.clone()).await;
+                tokio::select! {
+                    _ = ticker.tick() => {
+                        store::reaper::reaper_tick(&db, rcfg.clone()).await;
+                    }
+                    _ = rx.changed() => {
+                        if *rx.borrow() {
+                            break;
+                        }
+                    }
+                }
             }
-        });
-    }
+        })
+    };
 
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
     let listener = tokio::net::TcpListener::bind(addr)
@@ -159,6 +180,26 @@ async fn main() {
                 ),
             }
         }
+    }
+    // Stop background loops and give them a bounded window to finish their
+    // current pass. With peer IO abortable at shutdown this normally
+    // completes immediately; anything still running after the window is
+    // dropped with the runtime (boot-time hygiene requeues its work).
+    let _ = shutdown_tx.send(true);
+    let mut handles = worker_handles;
+    handles.push(reaper_handle);
+    match tokio::time::timeout(SHUTDOWN_DRAIN, async {
+        for handle in handles {
+            let _ = handle.await;
+        }
+    })
+    .await
+    {
+        Ok(()) => {}
+        Err(_) => tracing::warn!(
+            "background loops did not stop within {}s; exiting",
+            SHUTDOWN_DRAIN.as_secs()
+        ),
     }
     tracing::info!("shutdown complete");
 }

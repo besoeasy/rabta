@@ -120,6 +120,21 @@ pub fn parse_peer_hash(s: &str) -> Option<[u8; 32]> {
     Some(h)
 }
 
+/// Requeue blobs left in 'downloading' by a process exit. Only 'pending'
+/// rows are ever selected for download, so without this reset a blob
+/// interrupted mid-transfer would wedge the queue forever. Attempts are
+/// preserved (an exit is not the peer's failure); the existing backoff
+/// schedule still applies. Returns rows reset. Call once at boot.
+pub fn reset_interrupted_downloads(c: &Connection, now: i64) -> rusqlite::Result<usize> {
+    c.execute(
+        "UPDATE sync_blob_queue
+         SET state = 'pending',
+             next_attempt_at = ?1 + MIN(3600, 30 * (1 << MIN(attempts, 6)))
+         WHERE state = 'downloading'",
+        params![now],
+    )
+}
+
 /// Upload a locally stored blob to a remote peer.
 pub async fn upload_blob(
     client: &Client,
@@ -276,6 +291,47 @@ mod tests {
         assert_eq!(parse_peer_hash(&"a".repeat(65)), None);
         assert_eq!(parse_peer_hash(&"g".repeat(64)), None);
         assert_eq!(parse_peer_hash(&("ab".repeat(31) + "zz")), None);
+    }
+
+    #[test]
+    fn interrupted_downloads_are_requeued_at_boot() {
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        c.execute_batch(crate::db::SCHEMA).unwrap();
+        for (hash_byte, state) in [(1u8, "downloading"), (2u8, "pending"), (3u8, "downloading")] {
+            c.execute(
+                "INSERT INTO sync_blob_queue (hash, state, attempts, next_attempt_at, first_seen_at)
+                 VALUES (?1, ?2, 2, 0, 100)",
+                rusqlite::params![&[hash_byte; 32][..], state],
+            )
+            .unwrap();
+        }
+
+        let reset = reset_interrupted_downloads(&c, 1_000).unwrap();
+        assert_eq!(reset, 2);
+
+        let (state, next_attempt_at): (String, i64) = c
+            .query_row(
+                "SELECT state, next_attempt_at FROM sync_blob_queue WHERE hash = ?1",
+                [&[1u8; 32][..]],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(state, "pending");
+        // Backoff for attempts=2: 30 * 2^2 = 120s after the reset time.
+        assert_eq!(next_attempt_at, 1_000 + 120);
+
+        // Pending rows are untouched.
+        let untouched: i64 = c
+            .query_row(
+                "SELECT next_attempt_at FROM sync_blob_queue WHERE hash = ?1",
+                [&[2u8; 32][..]],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(untouched, 0);
+
+        // Idempotent: a second boot reset finds nothing.
+        assert_eq!(reset_interrupted_downloads(&c, 2_000).unwrap(), 0);
     }
 
     /// A peer serving zero bytes is refused before the digest compare: the
