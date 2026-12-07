@@ -380,6 +380,7 @@ CREATE TABLE IF NOT EXISTS sync_nonces (
   expires_at INTEGER NOT NULL,
   PRIMARY KEY (peer_key, nonce)
 );
+CREATE INDEX IF NOT EXISTS idx_sync_nonces_expires ON sync_nonces(expires_at);
 
 CREATE TABLE IF NOT EXISTS sync_blob_queue (
   hash            BLOB(32) PRIMARY KEY,
