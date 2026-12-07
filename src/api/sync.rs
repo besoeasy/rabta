@@ -108,12 +108,20 @@ async fn sync_inner(
                     };
 
                     if state_clone.dedup.is_duplicate(&parsed.id) {
+                        rejected.push(RejectedItem {
+                            id: parsed.id_hex,
+                            code: "duplicate".into(),
+                        });
                         continue;
                     }
-                    state_clone.dedup.record(parsed.id);
 
+                    // Record dedup only once the event is confirmed stored
+                    // (mirrors the worker pull path): recording before the
+                    // insert would cache the id on failure and silently
+                    // drop every retry until restart.
                     match crate::store::events::insert_event(c, &parsed) {
                         Ok(true) => {
+                            state_clone.dedup.record(parsed.id);
                             if let Ok(missing) =
                                 crate::sync::blob::enqueue_missing_blobs(c, &parsed.blobs, now)
                             {
@@ -121,7 +129,9 @@ async fn sync_inner(
                             }
                             accepted += 1;
                         }
-                        Ok(false) => {}
+                        Ok(false) => {
+                            state_clone.dedup.record(parsed.id);
+                        }
                         Err(_e) => {
                             rejected.push(RejectedItem {
                                 id: parsed.id_hex,
@@ -304,6 +314,81 @@ mod tests {
 
         assert_eq!(resp.accepted, 1);
         assert_eq!(resp.rejected.len(), 0);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn failed_insert_does_not_poison_dedup_cache() {
+        let dir = temp_dir("sync-dedup-poison");
+        let n = test_state(&dir);
+        let now = crate::store::reaper::now();
+
+        let event_key = SigningKey::from_bytes(&[3u8; 32]);
+        let event_val = make_test_event(&event_key, "chat", now);
+        let event_id: [u8; 32] = hex::decode(event_val["id"].as_str().unwrap())
+            .unwrap()
+            .try_into()
+            .unwrap();
+
+        let push_once = {
+            let n = n.clone();
+            move |event_val: serde_json::Value, request_id: &'static str| {
+                let n = n.clone();
+                async move {
+                    let identity = crate::identity::NodeIdentity::from_seed(&[9u8; 32]);
+                    let req = SyncRequest {
+                        epoch: "0".repeat(32),
+                        root: RangeSummary {
+                            start: 0,
+                            end: i64::MAX,
+                            count: 0,
+                            digest: "0000000000000000".into(),
+                        },
+                        ranges: Vec::new(),
+                        push_events: vec![event_val],
+                        request_id: request_id.to_string(),
+                    };
+                    let body_bytes = serde_json::to_vec(&req).unwrap();
+                    let headers =
+                        headers_to_map(create_signed_headers(&identity, &body_bytes, now));
+                    sync_inner(n, headers, body_bytes).await.unwrap()
+                }
+            }
+        };
+
+        // Force insert_event to fail.
+        n.db.write(|c| {
+            c.execute_batch(
+                "CREATE TRIGGER fail_event_insert BEFORE INSERT ON events
+                     BEGIN SELECT RAISE(ABORT, 'boom'); END;",
+            )
+            .unwrap();
+        })
+        .await;
+
+        let resp = push_once(event_val.clone(), "req-dedup-1").await;
+        assert_eq!(resp.accepted, 0);
+        assert!(resp.rejected.iter().any(|r| r.code == "insert_failed"));
+        assert!(
+            !n.dedup.is_duplicate(&event_id),
+            "failed insert poisoned the dedup cache"
+        );
+
+        n.db.write(|c| {
+            c.execute_batch("DROP TRIGGER fail_event_insert;").unwrap();
+        })
+        .await;
+
+        // The retry must be accepted, not silently swallowed as a duplicate.
+        let resp = push_once(event_val.clone(), "req-dedup-2").await;
+        assert_eq!(resp.accepted, 1, "retry after failed insert was dropped");
+        assert!(resp.rejected.is_empty());
+
+        // Pushing again is reported as a duplicate, not silently swallowed.
+        let resp = push_once(event_val, "req-dedup-3").await;
+        assert_eq!(resp.accepted, 0);
+        assert!(resp.rejected.iter().any(|r| r.code == "duplicate"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }
