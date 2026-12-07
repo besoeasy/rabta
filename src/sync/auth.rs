@@ -106,7 +106,13 @@ pub fn verify_sync_request(
             params![
                 &peer_key[..],
                 &nonce_bytes[..],
-                now.saturating_add(TIMESTAMP_TOLERANCE_SECS)
+                // Expire from the signed timestamp, not receipt time: a
+                // request signed at S can first be accepted at S-tolerance,
+                // so receipt-based expiry (now+60) would prune the nonce
+                // while the timestamp is still valid — reopening replay
+                // for up to a second window. S+2*tolerance covers the
+                // whole acceptance window [S-tolerance, S+tolerance].
+                timestamp.saturating_add(2 * TIMESTAMP_TOLERANCE_SECS)
             ],
         )
         .map_err(|_| ApiError::internal("nonce store failure"))?;
@@ -166,7 +172,11 @@ mod tests {
     }
 
     fn headers_for(identity: &NodeIdentity, body: &[u8]) -> HeaderMap {
-        create_signed_headers(identity, body, NOW)
+        headers_for_at(identity, body, NOW)
+    }
+
+    fn headers_for_at(identity: &NodeIdentity, body: &[u8], ts: i64) -> HeaderMap {
+        create_signed_headers(identity, body, ts)
             .into_iter()
             .map(|(k, v)| {
                 (
@@ -227,6 +237,24 @@ mod tests {
 
         assert!(verify_sync_request(&c, &headers, body, NOW).is_ok());
         let err = verify_sync_request(&c, &headers, body, NOW).err().unwrap();
+        assert_eq!(err.code, "replay");
+    }
+
+    #[test]
+    fn nonce_lives_for_full_timestamp_window() {
+        let c = test_conn();
+        let identity = NodeIdentity::generate();
+        let body = br#"{"hello":"peer"}"#;
+        // Signed 60s in the future; first accepted at NOW (drift = 60).
+        let headers = headers_for_at(&identity, body, NOW + 60);
+        assert!(verify_sync_request(&c, &headers, body, NOW).is_ok());
+
+        // At NOW+119 the timestamp is still valid (drift 59). Receipt-based
+        // expiry (NOW+60) would have pruned the nonce and let this replay
+        // through; signed-timestamp expiry (NOW+180) must still reject it.
+        let err = verify_sync_request(&c, &headers, body, NOW + 119)
+            .err()
+            .unwrap();
         assert_eq!(err.code, "replay");
     }
 
