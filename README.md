@@ -75,7 +75,7 @@ Deployment pattern: run Rabta on a private network or beside a reverse proxy tha
 
 ## Configuration
 
-Environment variables or `/data/config.env`: `PORT`, `DATA`, `STORAGE`, `POLICY`, `SYNC`, `REGEN`, `BITCOIN`, `RUST_LOG`. See [Configuration](api.md#configuration).
+Environment variables: `PORT`, `DATA`, `STORAGE`, `POLICY`, `SYNC`, `REGEN`, `BITCOIN`, `RUST_LOG`. `/data/config.env` accepts the same keys except `DATA` and `RUST_LOG`. See [Configuration](api.md#configuration).
 
 ## Links
 
