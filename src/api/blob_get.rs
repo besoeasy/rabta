@@ -73,14 +73,13 @@ fn etag_matches(im: &str, etag: &str) -> bool {
 
 /// Access tracking from a successful read. Reads never extend a deadline, so a
 /// hot blob costs at most one writer transaction per `BLOB_REFRESH_SECONDS`.
-/// Best effort — a bookkeeping failure never fails the read.
-async fn record_read(n: &AppState, hash: [u8; 32], last_access_at: i64, now: i64) {
+/// Best effort: the touch is queued and dropped when the queue is full, so a
+/// read never waits on the writer.
+fn record_read(n: &AppState, hash: [u8; 32], last_access_at: i64, now: i64) {
     if now.saturating_sub(last_access_at) < crate::db::BLOB_REFRESH_SECONDS {
         return;
     }
-    let _ =
-        n.db.write(move |c: &Connection| blobs::touch_blob(c, &hash, now))
-            .await;
+    n.access.record(hash, now);
 }
 
 pub async fn get(
@@ -134,7 +133,7 @@ async fn local_response(
         && etag_matches(im, hash_hex)
     {
         // A 304 is still a read: record it before answering.
-        record_read(n, hash, last_access_at, now).await;
+        record_read(n, hash, last_access_at, now);
         let mut resp = StatusCode::NOT_MODIFIED.into_response();
         let etag_val = header::HeaderValue::from_str(&etag)
             .unwrap_or_else(|_| header::HeaderValue::from_static("\"\""));
@@ -148,7 +147,13 @@ async fn local_response(
 
     let path = blobs::blob_path(&n.cfg.data_dir, &hash);
     let size = u64::try_from(row_size).map_err(|_| ApiError::internal("invalid blob size"))?;
-    let meta = tokio::fs::metadata(&path)
+    // Open once and fstat the descriptor: the row already carries the size, so
+    // a separate path lookup for metadata is pure overhead.
+    let mut file = tokio::fs::File::open(&path)
+        .await
+        .map_err(|_| ApiError::not_found("no such blob"))?;
+    let meta = file
+        .metadata()
         .await
         .map_err(|_| ApiError::not_found("no such blob"))?;
     if meta.len() != size {
@@ -156,7 +161,7 @@ async fn local_response(
     }
 
     // Only a read that actually has bytes behind it is recorded.
-    record_read(n, hash, last_access_at, now).await;
+    record_read(n, hash, last_access_at, now);
 
     let common = [
         (header::CONTENT_TYPE, "application/octet-stream".to_string()),
@@ -178,10 +183,6 @@ async fn local_response(
             .body(Body::empty())
             .map_err(|_| ApiError::internal("response"));
     }
-
-    let mut file = tokio::fs::File::open(&path)
-        .await
-        .map_err(|_| ApiError::not_found("no such blob"))?;
 
     let body: Body = if let Some(rng) = headers.get(header::RANGE).and_then(|v| v.to_str().ok()) {
         if let Some((from, to)) = range_parse(rng, size) {

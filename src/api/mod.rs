@@ -13,7 +13,7 @@ use tokio::sync::watch;
 use crate::config::Config;
 use crate::db::Db;
 use crate::identity::NodeIdentity;
-use crate::store::blobs::UploadGovernor;
+use crate::store::blobs::{AccessTracker, UploadGovernor};
 
 /// Shared node state handed to every handler.
 pub struct Node {
@@ -25,6 +25,8 @@ pub struct Node {
     pub uploads: Arc<UploadGovernor>,
     /// Fast in-memory duplicate filter for ingress sync.
     pub dedup: Arc<crate::sync::dedup::IngressDedup>,
+    /// Best-effort blob access tracking, batched off the request path.
+    pub access: AccessTracker,
 }
 
 pub type AppState = Arc<Node>;
@@ -33,6 +35,7 @@ impl Node {
     pub fn new(cfg: Config, db: Db, identity: NodeIdentity) -> AppState {
         let uploads = UploadGovernor::from_config(&cfg);
         let dedup = Arc::new(crate::sync::dedup::IngressDedup::new());
+        let access = AccessTracker::start(db.clone());
         Arc::new(Node {
             cfg,
             db,
@@ -40,6 +43,7 @@ impl Node {
             started_at: crate::store::reaper::now(),
             uploads,
             dedup,
+            access,
         })
     }
 }

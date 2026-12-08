@@ -9,23 +9,22 @@ pub struct EventRow {
 }
 
 pub fn get_event(c: &Connection, id: &[u8; 32]) -> rusqlite::Result<Option<EventRow>> {
-    let row = c
-        .query_row(
-            "SELECT rowid, owner, collection, created_at, expires_at, data, size
-             FROM events WHERE id = ?1",
-            params![id],
-            |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, Vec<u8>>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, i64>(3)?,
-                    r.get::<_, i64>(4)?,
-                    r.get::<_, Vec<u8>>(5)?,
-                    r.get::<_, i64>(6)?,
-                ))
-            },
-        )
+    let mut stmt = c.prepare_cached(
+        "SELECT rowid, owner, collection, created_at, expires_at, data, size
+         FROM events WHERE id = ?1",
+    )?;
+    let row = stmt
+        .query_row(params![id], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, Vec<u8>>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, i64>(3)?,
+                r.get::<_, i64>(4)?,
+                r.get::<_, Vec<u8>>(5)?,
+                r.get::<_, i64>(6)?,
+            ))
+        })
         .optional()?;
     let Some((_rowid, _owner, _collection, _created_at, expires_at, data, size)) = row else {
         return Ok(None);
@@ -41,15 +40,14 @@ pub fn get_event(c: &Connection, id: &[u8; 32]) -> rusqlite::Result<Option<Event
 /// Sum of the live blobs an event references. Dangling or expired blob hashes
 /// contribute nothing, so this is the attachment bytes currently on disk.
 pub fn attached_blob_bytes(c: &Connection, event_id: &[u8; 32]) -> rusqlite::Result<i64> {
-    c.query_row(
+    let mut stmt = c.prepare_cached(
         "SELECT COALESCE(SUM(b.size), 0)
            FROM blob_refs r
            JOIN blobs b ON b.hash = r.hash
           WHERE r.event_id = ?1
             AND b.expires_at > ?2",
-        params![event_id, crate::store::reaper::now()],
-        |r| r.get(0),
-    )
+    )?;
+    stmt.query_row(params![event_id, crate::store::reaper::now()], |r| r.get(0))
 }
 
 // count for /api/v1/node and tests

@@ -622,7 +622,7 @@ pub fn run_list(
 ) -> rusqlite::Result<Vec<ListedRow>> {
     let full = format!("SELECT id, created_at, expires_at, data FROM events WHERE {sql}");
     let refs: Vec<&dyn rusqlite::ToSql> = binds.iter().map(|b| b as &dyn rusqlite::ToSql).collect();
-    let mut stmt = c.prepare(&full)?;
+    let mut stmt = c.prepare_cached(&full)?;
     let mut rows = stmt.query(refs.as_slice())?;
     let mut out = Vec::new();
     while let Some(r) = rows.next()? {
@@ -648,7 +648,8 @@ pub fn run_count(
 ) -> rusqlite::Result<i64> {
     let full = format!("SELECT COUNT(*) FROM events WHERE {pred}");
     let refs: Vec<&dyn rusqlite::ToSql> = binds.iter().map(|b| b as &dyn rusqlite::ToSql).collect();
-    c.query_row(&full, refs.as_slice(), |r| r.get(0))
+    let mut stmt = c.prepare_cached(&full)?;
+    stmt.query_row(refs.as_slice(), |r| r.get(0))
 }
 
 #[cfg(test)]

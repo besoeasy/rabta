@@ -1,11 +1,14 @@
 use axum::Json;
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::extract::{Path, Request, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use futures_core::Stream;
 use serde::Deserialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
+use std::pin::Pin;
+use std::task::{Context, Poll};
 
 use super::AppState;
 use crate::error::{ApiError, ApiResult};
@@ -368,12 +371,10 @@ pub async fn list_with_etag(n: AppState, p: ListQuery, headers: &HeaderMap) -> A
         }
     }
 
-    let body = json!({
-        "count": res.items.len(),
-        "events": res.items,
-        "next_cursor": res.next_cursor
-    });
-    let mut resp = Json(body).into_response();
+    let mut resp = Response::builder()
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(list_body(res.rows, res.next_cursor))
+        .map_err(|_| ApiError::internal("response"))?;
     if let Ok(val) = header::HeaderValue::from_str(&computed_etag) {
         resp.headers_mut().insert(header::ETAG, val);
     }
@@ -386,8 +387,40 @@ pub async fn list_with_etag(n: AppState, p: ListQuery, headers: &HeaderMap) -> A
 
 struct ListResult {
     rows: Vec<ListedRow>,
-    items: Vec<serde_json::Value>,
     next_cursor: Option<String>,
+}
+
+/// One-shot stream over pre-built body chunks. Stored envelopes go out as the
+/// bytes they were stored as; nothing is decoded into `serde_json::Value`.
+struct Chunks(std::vec::IntoIter<Bytes>);
+
+impl Stream for Chunks {
+    type Item = Result<Bytes, std::convert::Infallible>;
+
+    fn poll_next(mut self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        Poll::Ready(self.0.next().map(Ok))
+    }
+}
+
+/// Assemble the list response directly from stored rows: prefix, each envelope
+/// byte-for-byte, cursor, suffix. Streaming keeps peak memory at one copy of
+/// the page instead of a `Value` tree plus its re-serialization.
+fn list_body(rows: Vec<ListedRow>, next_cursor: Option<String>) -> Body {
+    let count = rows.len();
+    let mut parts = Vec::with_capacity(count + 2);
+    parts.push(Bytes::from(format!("{{\"count\":{count},\"events\":[")));
+    for (i, row) in rows.into_iter().enumerate() {
+        if i > 0 {
+            parts.push(Bytes::from_static(b","));
+        }
+        parts.push(Bytes::from(row.served));
+    }
+    let cursor = match next_cursor {
+        Some(c) => serde_json::to_string(&c).unwrap_or_else(|_| "null".to_string()),
+        None => "null".to_string(),
+    };
+    parts.push(Bytes::from(format!("],\"next_cursor\":{cursor}}}")));
+    Body::from_stream(Chunks(parts.into_iter()))
 }
 
 async fn execute_list(n: &AppState, p: &ListQuery, now: i64) -> ApiResult<ListResult> {
@@ -415,23 +448,13 @@ async fn execute_list(n: &AppState, p: &ListQuery, now: i64) -> ApiResult<ListRe
             .await
             .map_err(ApiError::from)?;
 
-    let mut items = Vec::with_capacity(rows.len());
-    for r in &rows {
-        let v: serde_json::Value = serde_json::from_slice(&r.served)
-            .map_err(|e| ApiError::internal(format!("stored envelope corrupt: {e}")))?;
-        items.push(v);
-    }
     let next_cursor = if rows.len() == filters.limit as usize {
         rows.last()
             .map(|r| events::encode_cursor(r.created_at, &r.id))
     } else {
         None
     };
-    Ok(ListResult {
-        rows,
-        items,
-        next_cursor,
-    })
+    Ok(ListResult { rows, next_cursor })
 }
 
 #[cfg(test)]
@@ -445,12 +468,10 @@ async fn list_fresh(n: AppState, p: ListQuery) -> ApiResult<Response> {
     )?;
     let now = reaper::now();
     let res = execute_list(&n, &p, now).await?;
-    let body = json!({
-        "count": res.items.len(),
-        "events": res.items,
-        "next_cursor": res.next_cursor
-    });
-    Ok(Json(body).into_response())
+    Response::builder()
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(list_body(res.rows, res.next_cursor))
+        .map_err(|_| ApiError::internal("response"))
 }
 
 #[cfg(test)]

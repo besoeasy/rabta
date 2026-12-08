@@ -249,6 +249,11 @@ impl Db {
 fn open_reader(path: &Path) -> rusqlite::Result<Connection> {
     let c = Connection::open(path)?;
     configure_connection(&c);
+    // Map the database so reads come straight from the OS page cache (the
+    // mapping is shared between connections), and bound each connection's own
+    // page cache so the 64-reader pool cannot add up to hundreds of MB.
+    c.pragma_update(None, "mmap_size", 64i64 * 1024 * 1024).ok();
+    c.pragma_update(None, "cache_size", -1024).ok();
     c.pragma_update(None, "query_only", true).ok();
     Ok(c)
 }
