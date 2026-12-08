@@ -10,7 +10,7 @@ keywords = ["local-first", "self-hosted", "peer-sync", "event-store", "encrypted
 [dependencies]
 axum = { version = "0.8" }
 tower-http = { version = "0.6", features = ["timeout", "trace"] }
-tokio = { version = "1", features = ["full"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "fs", "io-util", "signal"] }
 tokio-util = { version = "0.7", features = ["io"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
