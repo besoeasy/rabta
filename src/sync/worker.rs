@@ -78,36 +78,65 @@ pub async fn run_peer_worker(
             })
             .await;
 
-        // 2. Fetch local root and range summaries
+        // 2. Fetch local root and range summaries, reusing the cached plan
+        // while the committed event version, windows, and expiries hold.
         let (root, query_ranges) = state
             .db
             .read({
                 let suggested_windows = suggested_windows.clone();
+                let plans = state.plans.clone();
                 move |c| {
-                    let root = compute_range_summary(c, now, 0, i64::MAX).unwrap_or(RangeSummary {
-                        start: 0,
-                        end: i64::MAX,
-                        count: 0,
-                        digest: "0000000000000000".into(),
-                    });
-                    let windows: Vec<(i64, i64)> = if suggested_windows.is_empty() {
-                        get_adaptive_ranges(c, now, 16)
-                            .unwrap_or_else(|_| vec![root.clone()])
-                            .iter()
-                            .map(|s| (s.start, s.end))
-                            .collect()
-                    } else {
-                        suggested_windows
-                    };
-                    let mut ranges = Vec::with_capacity(windows.len());
-                    for (start, end) in windows.iter().take(32) {
-                        if let Ok(s) = compute_range_summary(c, now, *start, *end) {
-                            ranges.push(s);
-                        }
+                    // Read the version first: a change during the scan only
+                    // makes the stored plan older than its key, so it misses.
+                    let version = crate::store::events::committed_event_version(c).unwrap_or(0);
+                    if let Some(plan) = plans.get(version, now, &suggested_windows) {
+                        return (plan.root, plan.ranges);
                     }
+
+                    let root =
+                        compute_range_summary(c, now, 0, i64::MAX).unwrap_or(RangeSummary {
+                            start: 0,
+                            end: i64::MAX,
+                            count: 0,
+                            digest: "0000000000000000".into(),
+                        });
+                    let (windows, mut ranges): (Vec<(i64, i64)>, Vec<RangeSummary>) =
+                        if suggested_windows.is_empty() {
+                            // get_adaptive_ranges already built the summaries; keep
+                            // them instead of recomputing each window.
+                            let ranges = get_adaptive_ranges(c, now, 16)
+                                .unwrap_or_else(|_| vec![root.clone()]);
+                            let windows = ranges.iter().map(|s| (s.start, s.end)).collect();
+                            (windows, ranges)
+                        } else {
+                            let windows = suggested_windows.clone();
+                            let mut ranges = Vec::with_capacity(windows.len());
+                            for (start, end) in windows.iter().take(32) {
+                                if let Ok(s) = compute_range_summary(c, now, *start, *end) {
+                                    ranges.push(s);
+                                }
+                            }
+                            (windows, ranges)
+                        };
                     if ranges.is_empty() {
                         ranges.push(root.clone());
                     }
+                    let min_expires: i64 = c
+                        .query_row(
+                            "SELECT COALESCE(MIN(expires_at), ?1) FROM events WHERE expires_at > ?2",
+                            rusqlite::params![i64::MAX, now],
+                            |r| r.get(0),
+                        )
+                        .unwrap_or(i64::MAX);
+                    plans.put(
+                        version,
+                        min_expires,
+                        windows,
+                        crate::sync::plan::ReconcilePlan {
+                            root: root.clone(),
+                            ranges: ranges.clone(),
+                        },
+                    );
                     (root, ranges)
                 }
             })
@@ -608,11 +637,17 @@ mod tests {
         }
         assert!(replicated, "event should replicate from Node A to Node B");
 
-        // 3. Delete event on Node A (simulating disk eviction / data loss on Node A)
+        // 3. Delete event on Node A (simulating disk eviction / data loss on
+        // Node A). Go through the store API so the committed version moves,
+        // exactly as a real eviction would.
         let ev_id_copy = event_id;
         state_a
             .db
-            .write(move |c| c.execute("DELETE FROM events WHERE id = ?1", [ev_id_copy]))
+            .write(move |c| {
+                let tx = c.unchecked_transaction()?;
+                crate::store::events::delete_events(&tx, &[ev_id_copy])?;
+                tx.commit()
+            })
             .await
             .unwrap();
 

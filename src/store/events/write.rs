@@ -40,6 +40,33 @@ pub fn current_event_version() -> u64 {
     EVENT_STATE_VERSION.load(Ordering::SeqCst)
 }
 
+/// Durable twin of [`EVENT_STATE_VERSION`]: stored in the database, so a
+/// reader only observes it after the transaction that changed events has
+/// committed. Cache keys that must not race an in-flight write use this.
+const EVENT_VERSION_KEY: &str = "events_version";
+
+fn bump_committed_event_version(c: &rusqlite::Connection) -> rusqlite::Result<()> {
+    c.execute(
+        "INSERT INTO counters(k, v) VALUES (?1, 1)
+         ON CONFLICT(k) DO UPDATE SET v = v + 1",
+        [EVENT_VERSION_KEY],
+    )?;
+    Ok(())
+}
+
+/// The committed event-set version. Read it *before* computing anything it
+/// is meant to guard: a newer version later only causes a cache miss.
+pub fn committed_event_version(c: &rusqlite::Connection) -> rusqlite::Result<u64> {
+    let v: Option<i64> = c
+        .query_row(
+            "SELECT v FROM counters WHERE k = ?1",
+            [EVENT_VERSION_KEY],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(v.unwrap_or(0).max(0) as u64)
+}
+
 /// Insert a verified event. Idempotent by id (re-delivery is a no-op).
 /// Returns `true` when a new row was written. Blobs are stored separately, but
 /// a live event's `blobs` references keep the named blobs until the event
@@ -88,6 +115,7 @@ pub fn insert_event(c: &rusqlite::Connection, ev: &ParsedEvent) -> rusqlite::Res
     }
     crate::db::bump_counters(c, ev.size as i64, 0, 0)?;
     bump_event_version();
+    bump_committed_event_version(c)?;
     Ok(true)
 }
 
@@ -146,6 +174,7 @@ pub fn delete_events(c: &rusqlite::Connection, ids: &[EventId]) -> rusqlite::Res
     }
     if deleted_any {
         bump_event_version();
+        bump_committed_event_version(c)?;
     }
     Ok((freed, deleted))
 }

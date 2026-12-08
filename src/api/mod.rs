@@ -28,6 +28,8 @@ pub struct Node {
     pub dedup: Arc<crate::sync::dedup::IngressDedup>,
     /// Best-effort blob access tracking, batched off the request path.
     pub access: AccessTracker,
+    /// Cached root + range summaries shared by the outbound peer workers.
+    pub plans: Arc<crate::sync::plan::PlanCache>,
 }
 
 pub type AppState = Arc<Node>;
@@ -44,6 +46,7 @@ impl Node {
             uploads,
             dedup,
             access,
+            plans: Arc::new(crate::sync::plan::PlanCache::new()),
         })
     }
 }

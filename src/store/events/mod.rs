@@ -16,7 +16,8 @@ pub use query::{
 #[allow(unused_imports)]
 pub use query::{SqlParam, next_bind};
 pub use write::{
-    current_event_version, delete_events, event_exists, insert_event, new_claim_bytes,
+    committed_event_version, current_event_version, delete_events, event_exists, insert_event,
+    new_claim_bytes,
 };
 // Kept at this path for the module's API; only used inside `write`.
 #[allow(unused_imports)]

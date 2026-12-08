@@ -37,6 +37,24 @@ fn duplicate_reinsert_is_idempotent() {
 }
 
 #[test]
+fn committed_event_version_tracks_changes() {
+    let c = rusqlite::Connection::open_in_memory().unwrap();
+    c.execute_batch(crate::db::SCHEMA).unwrap();
+    assert_eq!(committed_event_version(&c).unwrap(), 0);
+
+    let ev = test_event(2);
+    assert!(insert_event(&c, &ev).unwrap());
+    assert_eq!(committed_event_version(&c).unwrap(), 1);
+
+    // A duplicate is not a change.
+    assert!(!insert_event(&c, &ev).unwrap());
+    assert_eq!(committed_event_version(&c).unwrap(), 1);
+
+    delete_events(&c, &[ev.id]).unwrap();
+    assert_eq!(committed_event_version(&c).unwrap(), 2);
+}
+
+#[test]
 fn time_range_predicate_bounds_count() {
     let c = rusqlite::Connection::open_in_memory().unwrap();
     c.execute_batch(crate::db::SCHEMA).unwrap();

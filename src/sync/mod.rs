@@ -3,6 +3,7 @@ pub mod battery;
 pub mod blob;
 pub mod client;
 pub mod dedup;
+pub mod plan;
 pub mod range;
 pub mod worker;
 
