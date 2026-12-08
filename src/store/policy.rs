@@ -2,11 +2,13 @@
 //! eviction must never touch (TTL expiry still applies).
 //!
 //! Env shape: single-line JSON `{"rules":[{...},...]}`. A rule lists optional
-//! `owner` / `collection` / `labels` arrays; an omitted (or empty) field
-//! matches anything, and a literal `*` promotes that field to a wildcard.
-//! Rules OR, fields within a rule AND; matching any rule exempts a record.
-//! Patterns compile to `LIKE` (`*` wildcard only), matched case-sensitively
-//! via the connection's `case_sensitive_like` pragma.
+//! positive `owner` / `collection` / `labels` arrays and their negated
+//! counterparts `not_owner` / `not_collection` / `not_labels`; an omitted (or
+//! empty) field is a no-op, and a literal `*` in a positive field promotes it
+//! to a wildcard (in a negated field it is refused: it would exclude every
+//! record). Rules OR, fields within a rule AND; matching any rule exempts a
+//! record. Patterns compile to `LIKE` (`*` wildcard only), matched
+//! case-sensitively via the connection's `case_sensitive_like` pragma.
 //!
 //! Malformed values refuse the boot, never silently pin a partial list —
 //! the same discipline the replaced `WHITELIST_PUBKEYS` var had.
@@ -20,27 +22,36 @@ pub const MAX_FIELD_VALUES: usize = 32;
 /// Maximum bytes of one collection or label glob.
 const MAX_PATTERN_BYTES: usize = 256;
 
-/// One rule: every field present must match; a field's list matches when at
-/// least one pattern matches. `any_*` marks a field that matches anything
-/// (field omitted, empty list, or a literal `*` entry).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// One rule: every field present must match. A positive field's list matches
+/// when at least one pattern matches; a negated field's list matches when none
+/// does. An omitted or empty list is a no-op (for positive fields that means
+/// "matches anything"), as is a literal `*` in a positive field.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PolicyRule {
     /// Exact owner keys; empty when the field is a wildcard.
     owners: Vec<[u8; 32]>,
-    any_owner: bool,
     /// Collection glob patterns for `LIKE` matching (`*` is the only
     /// wildcard); compiled to LIKE patterns at parse time.
     collections: Vec<String>,
-    any_collection: bool,
     /// Label glob patterns matched against any of the event's labels.
     labels: Vec<String>,
-    any_label: bool,
+    /// Exact owner keys to exclude.
+    not_owners: Vec<[u8; 32]>,
+    /// Collection glob patterns to exclude.
+    not_collections: Vec<String>,
+    /// Label glob patterns to exclude: the event must own none of them.
+    not_labels: Vec<String>,
 }
 
 impl PolicyRule {
     /// True when this rule matches every record in the store.
     fn matches_everything(&self) -> bool {
-        self.any_owner && self.any_collection && self.any_label
+        self.owners.is_empty()
+            && self.collections.is_empty()
+            && self.labels.is_empty()
+            && self.not_owners.is_empty()
+            && self.not_collections.is_empty()
+            && self.not_labels.is_empty()
     }
 }
 
@@ -139,8 +150,9 @@ impl PolicyRules {
 }
 
 impl PolicyRule {
-    /// Per-rule predicate: `owner AND collection AND labels`, each part a `1`
-    /// for wildcards or a list-OR expression; holes bind in field order.
+    /// Per-rule predicate: positive fields AND negated fields, each part a
+    /// list-OR expression (`NOT (...)` for the negations); holes bind in field
+    /// order: owner, collection, labels, then the negations.
     fn fragment(
         &self,
         alias: &str,
@@ -151,7 +163,7 @@ impl PolicyRule {
         let mut parts: Vec<String> = Vec::new();
 
         // Owner
-        if !self.any_owner {
+        if !self.owners.is_empty() {
             let holes = self
                 .owners
                 .iter()
@@ -165,7 +177,7 @@ impl PolicyRule {
         }
 
         // Collection
-        if !self.any_collection {
+        if !self.collections.is_empty() {
             let mut arms = Vec::new();
             for pattern in &self.collections {
                 arms.push(like_arm(
@@ -180,7 +192,7 @@ impl PolicyRule {
         }
 
         // Labels: the event must own at least one label matching any pattern.
-        if !self.any_label {
+        if !self.labels.is_empty() {
             let mut arms = Vec::new();
             for pattern in &self.labels {
                 arms.push(like_arm(
@@ -195,6 +207,58 @@ impl PolicyRule {
                 "EXISTS (SELECT 1 FROM labels lbl WHERE lbl.event_id = {alias}.id AND ({}))",
                 arms.join(" OR ")
             ));
+        }
+
+        // Negated owner
+        if !self.not_owners.is_empty() {
+            let holes = self
+                .not_owners
+                .iter()
+                .map(|_| next_hole(numbered, counter))
+                .collect::<Vec<_>>()
+                .join(",");
+            for k in &self.not_owners {
+                params.push(rusqlite::types::Value::Blob(k.to_vec()));
+            }
+            parts.push(format!("{alias}.owner NOT IN ({holes})"));
+        }
+
+        // Negated collection
+        if !self.not_collections.is_empty() {
+            let mut arms = Vec::new();
+            for pattern in &self.not_collections {
+                arms.push(like_arm(
+                    &format!("{alias}.collection"),
+                    pattern,
+                    numbered,
+                    counter,
+                    &mut params,
+                ));
+            }
+            parts.push(format!("NOT ({})", arms.join(" OR ")));
+        }
+
+        // Negated labels: the event must own no label matching any pattern.
+        if !self.not_labels.is_empty() {
+            let mut arms = Vec::new();
+            for pattern in &self.not_labels {
+                arms.push(like_arm(
+                    "lbl.label",
+                    pattern,
+                    numbered,
+                    counter,
+                    &mut params,
+                ));
+            }
+            parts.push(format!(
+                "NOT EXISTS (SELECT 1 FROM labels lbl WHERE lbl.event_id = {alias}.id AND ({}))",
+                arms.join(" OR ")
+            ));
+        }
+
+        // A rule with no fields matches every record; `1` keeps the SQL valid.
+        if parts.is_empty() {
+            parts.push("1".to_string());
         }
 
         (parts.join(" AND "), params)
@@ -225,76 +289,106 @@ fn next_hole(numbered: bool, counter: &mut usize) -> String {
     }
 }
 
-/// Parse one rule object; allowed fields are `owner`, `collection`, `labels`.
+/// How a list field treats a literal `*` entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Wildcard {
+    /// `*` promotes the field to a wildcard matching anything.
+    Allow,
+    /// `*` is refused: in a negated field it would exclude every record.
+    Reject,
+}
+
+/// Parse one rule object; allowed fields are the positive `owner`,
+/// `collection`, `labels` and the negated `not_owner`, `not_collection`,
+/// `not_labels`.
 fn parse_rule(raw: &Json) -> Result<PolicyRule, String> {
     let obj = raw.as_object().ok_or("each rule must be a JSON object")?;
-    if let Some(extra) = obj
-        .keys()
-        .find(|k| !matches!(k.as_str(), "owner" | "collection" | "labels"))
-    {
+    if let Some(extra) = obj.keys().find(|k| {
+        !matches!(
+            k.as_str(),
+            "owner" | "collection" | "labels" | "not_owner" | "not_collection" | "not_labels"
+        )
+    }) {
         return Err(format!("unknown field `{extra}`"));
     }
 
-    let (any_owner, owners) = match obj.get("owner") {
-        None => (true, Vec::new()),
-        Some(v) => parse_owner_list(v)?,
-    };
-    let (any_collection, collections) = parse_pattern_list(obj.get("collection"), "collection")?;
-    let (any_label, labels) = parse_pattern_list(obj.get("labels"), "labels")?;
-
     Ok(PolicyRule {
-        owners,
-        any_owner,
-        collections,
-        any_collection,
-        labels,
-        any_label,
+        owners: parse_owner_list(obj.get("owner"), "owner", Wildcard::Allow)?,
+        collections: parse_pattern_list(obj.get("collection"), "collection", Wildcard::Allow)?,
+        labels: parse_pattern_list(obj.get("labels"), "labels", Wildcard::Allow)?,
+        not_owners: parse_owner_list(obj.get("not_owner"), "not_owner", Wildcard::Reject)?,
+        not_collections: parse_pattern_list(
+            obj.get("not_collection"),
+            "not_collection",
+            Wildcard::Reject,
+        )?,
+        not_labels: parse_pattern_list(obj.get("not_labels"), "not_labels", Wildcard::Reject)?,
     })
 }
 
 /// Owner entries are `*` or `ed25519:<64-hex>` — the protocol's wire format,
 /// same as every other owner field on the node; duplicates collapse, order
 /// is preserved.
-fn parse_owner_list(raw: &Json) -> Result<(bool, Vec<[u8; 32]>), String> {
+fn parse_owner_list(
+    raw: Option<&Json>,
+    field: &str,
+    wildcard: Wildcard,
+) -> Result<Vec<[u8; 32]>, String> {
+    let Some(raw) = raw else {
+        return Ok(Vec::new());
+    };
     let list = raw
         .as_array()
-        .ok_or("`owner` must be an array of strings")?;
+        .ok_or(format!("`{field}` must be an array of strings"))?;
     let mut seen: Vec<[u8; 32]> = Vec::new();
     for (i, v) in list.iter().enumerate() {
-        let s = v.as_str().ok_or(format!("`owner[{i}]` must be a string"))?;
+        let s = v
+            .as_str()
+            .ok_or(format!("`{field}[{i}]` must be a string"))?;
         if s.trim() == "*" {
-            return Ok((true, Vec::new()));
+            match wildcard {
+                Wildcard::Allow => return Ok(Vec::new()),
+                Wildcard::Reject => {
+                    return Err(format!(
+                        "`{field}[{i}]` must not be `*` (it would exclude every record)"
+                    ));
+                }
+            }
         }
         let hex_part = s.strip_prefix("ed25519:").ok_or_else(|| {
-            format!("`owner[{i}]` = `{s}`: keys must use the `ed25519:<64 hex>` form")
+            format!("`{field}[{i}]` = `{s}`: keys must use the `ed25519:<64 hex>` form")
         })?;
         if hex_part.len() != 64 || !hex_part.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(format!(
-                "`owner[{i}]` = `{s}`: expected `ed25519:` followed by 64 hex characters"
+                "`{field}[{i}]` = `{s}`: expected `ed25519:` followed by 64 hex characters"
             ));
         }
-        let bytes = hex::decode(hex_part).map_err(|e| format!("`owner[{i}]`: {e}"))?;
+        let bytes = hex::decode(hex_part).map_err(|e| format!("`{field}[{i}]`: {e}"))?;
         let key: [u8; 32] = bytes
             .try_into()
-            .map_err(|_| format!("`owner[{i}]`: expected 32 bytes"))?;
+            .map_err(|_| format!("`{field}[{i}]`: expected 32 bytes"))?;
         ed25519_dalek::VerifyingKey::from_bytes(&key)
-            .map_err(|_| format!("`owner[{i}]` = `{s}`: not a valid Ed25519 public key"))?;
+            .map_err(|_| format!("`{field}[{i}]` = `{s}`: not a valid Ed25519 public key"))?;
         if !seen.contains(&key) {
             seen.push(key);
         }
         if seen.len() > MAX_FIELD_VALUES {
             return Err(format!(
-                "`owner` lists more than {MAX_FIELD_VALUES} unique keys"
+                "`{field}` lists more than {MAX_FIELD_VALUES} unique keys"
             ));
         }
     }
-    Ok((seen.is_empty(), seen))
+    Ok(seen)
 }
 
 /// Collection / label entries are `*` or a glob whose only wildcard is `*`.
-fn parse_pattern_list(raw: Option<&Json>, field: &str) -> Result<(bool, Vec<String>), String> {
+fn parse_pattern_list(
+    raw: Option<&Json>,
+    field: &str,
+    wildcard: Wildcard,
+) -> Result<Vec<String>, String> {
     let Some(raw) = raw else {
-        return Ok((true, Vec::new()));
+        return Ok(Vec::new());
     };
     let list = raw
         .as_array()
@@ -305,7 +399,14 @@ fn parse_pattern_list(raw: Option<&Json>, field: &str) -> Result<(bool, Vec<Stri
             .as_str()
             .ok_or(format!("`{field}[{i}]` must be a string"))?;
         if s.trim() == "*" {
-            return Ok((true, Vec::new()));
+            match wildcard {
+                Wildcard::Allow => return Ok(Vec::new()),
+                Wildcard::Reject => {
+                    return Err(format!(
+                        "`{field}[{i}]` must not be `*` (it would exclude every record)"
+                    ));
+                }
+            }
         }
         if s.is_empty() {
             return Err(format!("`{field}[{i}]` must not be empty"));
@@ -323,7 +424,7 @@ fn parse_pattern_list(raw: Option<&Json>, field: &str) -> Result<(bool, Vec<Stri
             ));
         }
     }
-    Ok((seen.is_empty(), seen))
+    Ok(seen)
 }
 
 /// Tiny glob dialect translated to `LIKE`: user `*` becomes `%`; the LIKE
@@ -370,12 +471,10 @@ impl PolicyRule {
         labels: Vec<String>,
     ) -> PolicyRule {
         PolicyRule {
-            any_owner: owners.is_empty(),
             owners,
-            any_collection: collections.is_empty(),
             collections: collections.iter().map(|p| compile_pattern(p)).collect(),
-            any_label: labels.is_empty(),
             labels: labels.iter().map(|p| compile_pattern(p)).collect(),
+            ..PolicyRule::default()
         }
     }
 }
@@ -411,10 +510,10 @@ mod tests {
         assert_eq!(rules.rule_count(), 2);
         let first = &rules.rules[0];
         assert_eq!(first.owners, vec![key_bytes(1)]);
-        assert!(!first.any_owner && !first.any_collection && !first.any_label);
         assert_eq!(first.collections, vec!["notes"]);
+        assert_eq!(first.labels, vec!["keep"]);
         assert_eq!(rules.rules[1].collections, vec!["archive/%"]);
-        assert!(rules.rules[1].any_owner && rules.rules[1].any_label);
+        assert!(rules.rules[1].owners.is_empty() && rules.rules[1].labels.is_empty());
     }
 
     #[test]
@@ -424,10 +523,45 @@ mod tests {
         )
         .unwrap();
         let rule = &rules.rules[0];
-        assert!(rule.any_owner);
-        assert!(rule.any_collection); // an explicit `*` swallows the other arms
-        assert!(rule.any_label);
-        assert!(rule.collections.is_empty());
+        assert!(rule.owners.is_empty());
+        assert!(rule.collections.is_empty()); // an explicit `*` swallows the other arms
+        assert!(rule.labels.is_empty());
+    }
+
+    #[test]
+    fn negation_fields_parse_and_render() {
+        let rules = PolicyRules::parse(&format!(
+            r#"{{"rules":[
+                {{"collection":["journal/*"],"not_collection":["journal/tmp/*"]}},
+                {{"not_owner":["ed25519:{key}"],"not_labels":["secret*","tmp"]}}
+            ]}}"#,
+            key = key_hex(4)
+        ))
+        .unwrap();
+        let first = &rules.rules[0];
+        assert_eq!(first.collections, vec!["journal/%"]);
+        assert_eq!(first.not_collections, vec!["journal/tmp/%"]);
+        assert!(first.owners.is_empty() && first.labels.is_empty());
+        let second = &rules.rules[1];
+        assert_eq!(second.not_owners, vec![key_bytes(4)]);
+        assert_eq!(second.not_labels, vec!["secret%", "tmp"]);
+
+        // `*` would exclude every record: refused in each negated field.
+        for field in ["not_owner", "not_collection", "not_labels"] {
+            let payload = format!(r#"{{"rules":[{{"{field}":["*"]}}]}}"#);
+            let e = PolicyRules::parse(&payload).unwrap_err();
+            assert!(e.contains("must not be `*`"), "{field}: {e}");
+        }
+
+        // An empty list is a no-op, not a wildcard and not an exclusion.
+        let empty = PolicyRules::parse(
+            r#"{"rules":[{"not_owner":[],"not_collection":[],"not_labels":[]}]}"#,
+        )
+        .unwrap();
+        assert!(empty.matches_everything());
+        assert!(empty.rules[0].not_owners.is_empty());
+        assert!(empty.rules[0].not_collections.is_empty());
+        assert!(empty.rules[0].not_labels.is_empty());
     }
 
     #[test]
@@ -575,10 +709,13 @@ mod tests {
     }
 
     #[test]
-    fn sql_clause_orders_params_owner_collection_labels() {
+    fn sql_clause_orders_params_owner_collection_labels_then_negations() {
         let rules = PolicyRules::parse(&format!(
-            r#"{{"rules":[{{"owner":["ed25519:{}"],"collection":["notes/*"],"labels":["keep"]}}]}}"#,
-            key_hex(2)
+            r#"{{"rules":[{{"owner":["ed25519:{k1}"],"collection":["notes/*"],"labels":["keep"],
+                          "not_owner":["ed25519:{k2}"],"not_collection":["notes/tmp/*"],
+                          "not_labels":["drop*"]}}]}}"#,
+            k1 = key_hex(2),
+            k2 = key_hex(3)
         ))
         .unwrap();
         let (frag, params) = rules.rule_clause("e", true, 5).unwrap();
@@ -592,6 +729,90 @@ mod tests {
             "{frag}"
         );
         assert!(frag.contains(r#"lbl.label LIKE ?7 ESCAPE '\'"#), "{frag}");
-        assert_eq!(params.len(), 3);
+        assert!(frag.contains("e.owner NOT IN (?8)"), "{frag}");
+        assert!(
+            frag.contains(r#"NOT (e.collection LIKE ?9 ESCAPE '\')"#),
+            "{frag}"
+        );
+        assert!(
+            frag.contains(r#"NOT EXISTS (SELECT 1 FROM labels lbl WHERE lbl.event_id = e.id AND (lbl.label LIKE ?10 ESCAPE '\'))"#),
+            "{frag}"
+        );
+        assert_eq!(params.len(), 6);
+    }
+
+    #[test]
+    fn negation_semantics_in_sql() {
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        c.pragma_update(None, "case_sensitive_like", true).ok();
+        c.execute_batch(
+            "CREATE TABLE events (id INTEGER PRIMARY KEY, owner BLOB NOT NULL, collection TEXT NOT NULL);
+             CREATE TABLE labels (event_id INTEGER NOT NULL, label TEXT NOT NULL);",
+        )
+        .unwrap();
+        let a = key_bytes(10);
+        let b = key_bytes(11);
+        {
+            let mut ins = c
+                .prepare("INSERT INTO events (id, owner, collection) VALUES (?1, ?2, ?3)")
+                .unwrap();
+            ins.execute(rusqlite::params![1, a.as_slice(), "journal/a"])
+                .unwrap();
+            ins.execute(rusqlite::params![2, a.as_slice(), "journal/tmp/x"])
+                .unwrap();
+            ins.execute(rusqlite::params![3, b.as_slice(), "journal/a"])
+                .unwrap();
+            ins.execute(rusqlite::params![4, b.as_slice(), "notes"])
+                .unwrap();
+        }
+        {
+            let mut ins = c
+                .prepare("INSERT INTO labels (event_id, label) VALUES (?1, ?2)")
+                .unwrap();
+            for (id, label) in [(1, "keep"), (2, "keep"), (3, "secret"), (3, "tmp")] {
+                ins.execute(rusqlite::params![id, label]).unwrap();
+            }
+        }
+        let ids = |rules: PolicyRules| -> Vec<i64> {
+            let (frag, params) = rules.rule_clause("e", false, 1).unwrap();
+            let mut stmt = c
+                .prepare(&format!(
+                    "SELECT id FROM events e WHERE ({frag}) ORDER BY id"
+                ))
+                .unwrap();
+            stmt.query_map(rusqlite::params_from_iter(params.iter()), |r| r.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<i64>>>()
+                .unwrap()
+        };
+
+        // Everything under journal/ except journal/tmp/.
+        let scoped = PolicyRules::parse(
+            r#"{"rules":[{"collection":["journal/*"],"not_collection":["journal/tmp/*"]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(ids(scoped), vec![1, 3]);
+
+        // The event must own no label matching any pattern.
+        let unlabeled =
+            PolicyRules::parse(r#"{"rules":[{"not_labels":["secret*","tmp"]}]}"#).unwrap();
+        assert_eq!(ids(unlabeled), vec![1, 2, 4]);
+
+        // Excluded owner.
+        let owner = PolicyRules::parse(&format!(
+            r#"{{"rules":[{{"not_owner":["ed25519:{}"]}}]}}"#,
+            hex::encode(b)
+        ))
+        .unwrap();
+        assert_eq!(ids(owner), vec![1, 2]);
+
+        // Positive and negative fields AND.
+        let both = PolicyRules::parse(&format!(
+            r#"{{"rules":[{{"collection":["journal/*"],"not_collection":["journal/tmp/*"],
+                            "not_owner":["ed25519:{}"]}}]}}"#,
+            hex::encode(b)
+        ))
+        .unwrap();
+        assert_eq!(ids(both), vec![1]);
     }
 }

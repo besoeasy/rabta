@@ -220,11 +220,12 @@ Set variables in the environment or in `/data/config.env` as `KEY=VALUE` lines; 
 ```json
 {"rules": [
   {"owner": ["ed25519:..."], "collection": ["notes"], "labels": ["keep"]},
-  {"collection": ["archive/*"]}
+  {"collection": ["journal/*"], "not_collection": ["journal/tmp/*"]},
+  {"not_owner": ["ed25519:..."]}
 ]}
 ```
 
-Fields are optional; omitted or `*` matches anything. Within a rule, fields are AND'ed and values OR'ed; rules are OR'ed. `*` matches any characters; matching is case-sensitive.
+Fields are optional: `owner`, `collection`, `labels` include, and `not_owner`, `not_collection`, `not_labels` exclude. An omitted or empty field is a no-op; in a positive field `*` matches anything, while in a negated field `*` is refused (it would exclude every record). Within a rule, fields are AND'ed (a negated field excludes anything matching any of its values) and values OR'ed; rules are OR'ed. `*` matches any characters; matching is case-sensitive.
 
 ## Sign and publish
 
