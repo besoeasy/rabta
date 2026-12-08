@@ -70,6 +70,10 @@ fn ui_asset_lookup(path: &str) -> Option<(&'static str, &'static [u8])> {
             "text/javascript; charset=utf-8",
             include_bytes!("../../ui/lib/motion.js"),
         )),
+        "lib/sigil.js" => Some((
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../ui/lib/sigil.js"),
+        )),
         "components/vitals-grid.js" => Some((
             "text/javascript; charset=utf-8",
             include_bytes!("../../ui/components/vitals-grid.js"),

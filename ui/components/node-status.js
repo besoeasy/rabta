@@ -1,11 +1,15 @@
 import { computed } from '../lib/vue.js';
 import { node } from '../lib/store.js';
 import { clamp, fmtCount, fmtRate, hostOf, num, originOf, syncAge } from '../lib/format.js';
+import { identityMark } from '../lib/sigil.js';
 
 export default {
   name: 'node-status',
   setup() {
     const data = computed(() => node.data ?? {});
+    const nodeId = computed(() => (typeof data.value.node_id === 'string' ? data.value.node_id : ''));
+    const nodeShort = computed(() => (nodeId.value ? `${nodeId.value.slice(0, 8)}…${nodeId.value.slice(-6)}` : ''));
+    const mark = computed(() => identityMark(nodeId.value));
     const peers = computed(() => {
       const items = Array.isArray(data.value.peers?.items) ? data.value.peers.items : [];
       const configured = new Set((Array.isArray(data.value.sync) ? data.value.sync : []).map(originOf));
@@ -71,6 +75,7 @@ export default {
     return {
       peers, peerStateText, peerStateDetail, peerDotClass, configuredPeers,
       battery, pct, pctText, battMode, batterySub, evicting,
+      nodeId, nodeShort, mark,
       eventsText: computed(() => fmtCount(data.value.events?.live ?? 0)),
       blobsText: computed(() => fmtCount(data.value.blobs?.live ?? 0)),
     };
@@ -80,7 +85,11 @@ export default {
       <div class="console rise" style="--d:.4s">
         <div class="sec-head">
           <h2>Node status</h2>
-          <span class="meta"><span class="live-tag">live</span></span>
+          <span class="meta sec-id">
+            <span class="node-mark" v-html="mark" :title="nodeId"></span>
+            <code v-if="nodeShort">{{ nodeShort }}</code>
+            <span class="live-tag">live</span>
+          </span>
         </div>
         <div class="status-grid">
           <div class="status-block" id="peers">
