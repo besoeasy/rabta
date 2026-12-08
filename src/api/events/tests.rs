@@ -5,6 +5,7 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use super::Connection;
 use super::count::{CountQuery, EventsCountGetParams, count_get, count_inner};
 use super::etag::parse_list_etag;
 use super::list::{EventsGetParams, ListQuery, list_get, list_inner};
@@ -12,7 +13,6 @@ use super::publish::publish_envelope;
 use super::query::{
     owner_filter_for, validate_collection_glob, validate_labels, validate_time_range,
 };
-use super::Connection;
 use crate::api::AppState;
 use crate::error::ApiResult;
 use crate::store::events;
