@@ -1,7 +1,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::time::Duration;
 
 use sha2::{Digest, Sha256};
@@ -369,6 +369,10 @@ impl UnlinkQueue {
 /// The destination every blob write streams through: temp file + incremental
 /// sha256 in one pass, caps enforced
 /// *during* the stream.
+///
+/// This is the blocking half. Async request paths drive it through
+/// [`BlobUpload`], which runs it on the blocking pool; tests may still use it
+/// directly.
 #[derive(Debug)]
 pub struct BlobSink {
     file: Option<std::fs::File>,
@@ -426,18 +430,33 @@ impl BlobSink {
     /// temp budget bounds staged bytes; whether a claimed blob fits `STORAGE` is
     /// decided by `install_staged` inside the writer transaction, so a full
     /// store can still accept a stream that evicts a cold blob.
+    ///
+    /// Async request paths use [`BlobUpload`]; this direct constructor is for
+    /// tests of the blocking half.
+    #[cfg(test)]
     pub async fn start(
         gov: &Arc<UploadGovernor>,
         data_dir: &Path,
         max_single: u64,
     ) -> Result<BlobSink, Abort> {
+        let permit = gov.acquire().await?;
+        Self::start_blocking(permit, data_dir, max_single)
+    }
+
+    /// Blocking half of `start`: free-space floor check and temp-file
+    /// creation. Async callers reach it through [`BlobUpload`], which runs it
+    /// on the blocking pool.
+    fn start_blocking(
+        permit: UploadPermit,
+        data_dir: &Path,
+        max_single: u64,
+    ) -> Result<BlobSink, Abort> {
         if matches!(
             crate::config::free_bytes_opt(data_dir),
-            Some(free) if free < gov.free_floor
+            Some(free) if free < permit.governor.free_floor
         ) {
             return Err(Abort::DiskFull);
         }
-        let permit = gov.acquire().await?;
         let (path, file) = create_temp_file(data_dir)
             .map_err(|e| Abort::Io(format!("cannot create temp file: {e}")))?;
         Ok(BlobSink {
@@ -510,6 +529,7 @@ impl BlobSink {
         let _ = std::fs::remove_file(&self.path);
     }
 
+    #[cfg(test)]
     pub fn written(&self) -> u64 {
         self.written
     }
@@ -523,6 +543,139 @@ impl Drop for BlobSink {
         self.done = true;
         drop(self.file.take());
         let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+/// Chunks buffered per upload between the async body loop and the blocking
+/// writer. Bounded so an upload holds O(1) memory and a slow disk pushes back
+/// on the body instead of buffering it.
+const UPLOAD_CHANNEL_DEPTH: usize = 4;
+
+/// Async handle for one upload. The blocking half owns the [`BlobSink`] (file
+/// writes and SHA-256) on the blocking pool; this half forwards body chunks
+/// over a bounded channel and awaits the final `Staged` or `Abort`.
+#[derive(Debug)]
+pub struct BlobUpload {
+    tx: Option<tokio::sync::mpsc::Sender<Vec<u8>>>,
+    result: Option<tokio::sync::oneshot::Receiver<Result<Staged, Abort>>>,
+    cancel: Arc<AtomicBool>,
+}
+
+impl BlobUpload {
+    /// Start one upload: reserve a slot, then hand the sink to the blocking
+    /// pool. Errors from the blocking half's setup (disk floor, temp file)
+    /// come back here before any body byte is accepted.
+    pub async fn start(
+        gov: &Arc<UploadGovernor>,
+        data_dir: &Path,
+        max_single: u64,
+    ) -> Result<BlobUpload, Abort> {
+        let permit = gov.acquire().await?;
+        let dir = data_dir.to_path_buf();
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<Vec<u8>>(UPLOAD_CHANNEL_DEPTH);
+        let (ready_tx, ready_rx) = tokio::sync::oneshot::channel::<Result<(), Abort>>();
+        let (result_tx, result_rx) = tokio::sync::oneshot::channel::<Result<Staged, Abort>>();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let task_cancel = Arc::clone(&cancel);
+        tokio::task::spawn_blocking(move || {
+            let mut sink = match BlobSink::start_blocking(permit, &dir, max_single) {
+                Ok(sink) => sink,
+                Err(a) => {
+                    let _ = ready_tx.send(Err(a));
+                    return;
+                }
+            };
+            if ready_tx.send(Ok(())).is_err() {
+                // The async half was dropped before it heard back.
+                sink.discard();
+                return;
+            }
+            loop {
+                if task_cancel.load(Ordering::Acquire) {
+                    sink.discard();
+                    let _ = result_tx.send(Err(Abort::Io("upload cancelled".into())));
+                    return;
+                }
+                match rx.blocking_recv() {
+                    Some(chunk) => {
+                        if let Err(a) = sink.push(&chunk) {
+                            sink.discard();
+                            let _ = result_tx.send(Err(a));
+                            return;
+                        }
+                    }
+                    None => {
+                        let _ = result_tx.send(sink.finish());
+                        return;
+                    }
+                }
+            }
+        });
+        match ready_rx.await {
+            Ok(Ok(())) => Ok(BlobUpload {
+                tx: Some(tx),
+                result: Some(result_rx),
+                cancel,
+            }),
+            Ok(Err(a)) => Err(a),
+            Err(_) => Err(Abort::Io("upload writer failed to start".into())),
+        }
+    }
+
+    /// Forward one body chunk. Waits while the writer is behind, so the
+    /// bounded channel applies backpressure instead of growing memory.
+    pub async fn push(&mut self, chunk: &[u8]) -> Result<(), Abort> {
+        let Some(tx) = self.tx.as_ref() else {
+            return Err(Abort::Io("upload already finished".into()));
+        };
+        if tx.send(chunk.to_vec()).await.is_ok() {
+            return Ok(());
+        }
+        // The writer stopped: report the error it recorded instead of the
+        // channel failure.
+        self.tx.take();
+        match self.take_result().await {
+            Ok(staged) => {
+                staged.discard();
+                Err(Abort::Io("upload writer finished early".into()))
+            }
+            Err(a) => Err(a),
+        }
+    }
+
+    async fn take_result(&mut self) -> Result<Staged, Abort> {
+        let Some(rx) = self.result.take() else {
+            return Err(Abort::Io("upload result already taken".into()));
+        };
+        match rx.await {
+            Ok(r) => r,
+            Err(_) => Err(Abort::Io("upload writer disappeared".into())),
+        }
+    }
+
+    /// Close the stream and wait for the staged file (or the writer's error).
+    pub async fn finish(mut self) -> Result<Staged, Abort> {
+        self.tx.take();
+        self.take_result().await
+    }
+
+    /// Abort the upload and wait until its temp file and byte reservation are
+    /// gone. Used on timeout, body error and wire/cap rejection.
+    pub async fn discard(mut self) {
+        self.cancel.store(true, Ordering::Release);
+        self.tx.take();
+        if let Ok(staged) = self.take_result().await {
+            staged.discard();
+        }
+    }
+}
+
+impl Drop for BlobUpload {
+    fn drop(&mut self) {
+        // Client disconnect or a cancelled task: stop the writer; it discards
+        // the sink (temp file + reservation) on its way out.
+        self.cancel.store(true, Ordering::Release);
+        self.tx.take();
     }
 }
 
@@ -2274,6 +2427,114 @@ mod tests {
         drop(a);
         drop(b);
         assert_eq!(tmp_files(&dir), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn async_upload_writes_hashes_and_returns_staged() {
+        use sha2::{Digest, Sha256};
+        let dir = temp_dir("blob-upload-async");
+        init_dirs(&dir).unwrap();
+        let gov = test_governor(10_000, 0);
+
+        let wrapped = wire_wrap(&[0x5Au8; 700]);
+        let mut up = BlobUpload::start(&gov, &dir, 10_000).await.unwrap();
+        for chunk in wrapped.chunks(64) {
+            up.push(chunk).await.unwrap();
+        }
+        let staged = up.finish().await.unwrap();
+
+        let expect: [u8; 32] = Sha256::digest(&wrapped).into();
+        assert_eq!(staged.hash, expect);
+        assert_eq!(staged.hash_hex, hex::encode(expect));
+        assert_eq!(staged.size as usize, wrapped.len());
+        assert_eq!(std::fs::read(&staged.path).unwrap(), wrapped);
+        assert_eq!(
+            gov.inflight_bytes(),
+            wrapped.len() as i64,
+            "staged file lost its reservation"
+        );
+
+        staged.discard();
+        assert_eq!(gov.inflight_bytes(), 0);
+        assert_eq!(tmp_files(&dir), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn async_upload_propagates_wire_error_and_cleans_up() {
+        let dir = temp_dir("blob-upload-async-wire");
+        init_dirs(&dir).unwrap();
+        let gov = test_governor(10_000, 0);
+
+        let mut up = BlobUpload::start(&gov, &dir, 10_000).await.unwrap();
+        let jpeg: Vec<u8> = [[0xFF, 0xD8, 0xFF].as_slice(), &[0u8; 100][..]].concat();
+        // The writer may reject while the chunk is still queued, so the
+        // error can surface on the next call or on finish.
+        let err = match up.push(&jpeg).await {
+            Err(a) => a,
+            Ok(()) => up.finish().await.unwrap_err(),
+        };
+        assert!(matches!(err, Abort::NotEncrypted));
+        assert_eq!(tmp_files(&dir), 0, "rejected upload leaked its temp file");
+        assert_eq!(gov.inflight_bytes(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn async_upload_enforces_the_single_blob_cap() {
+        let dir = temp_dir("blob-upload-async-cap");
+        init_dirs(&dir).unwrap();
+        let gov = test_governor(10_000, 0);
+
+        let mut up = BlobUpload::start(&gov, &dir, 100).await.unwrap();
+        let body = wire_wrap(&[1u8; 200]);
+        let err = match up.push(&body).await {
+            Err(a) => a,
+            Ok(()) => up.finish().await.unwrap_err(),
+        };
+        assert!(matches!(err, Abort::TooLarge));
+        assert_eq!(tmp_files(&dir), 0);
+        assert_eq!(gov.inflight_bytes(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn async_upload_discard_removes_temp_file_and_releases_budget() {
+        let dir = temp_dir("blob-upload-async-discard");
+        init_dirs(&dir).unwrap();
+        let gov = test_governor(1_000, 0);
+
+        let mut up = BlobUpload::start(&gov, &dir, 100).await.unwrap();
+        up.push(&wire_wrap(&[1u8; 10])).await.unwrap();
+        up.discard().await;
+
+        assert_eq!(tmp_files(&dir), 0, "discarded upload leaked its temp file");
+        assert_eq!(gov.inflight_bytes(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn dropping_async_upload_eventually_removes_temp_file() {
+        let dir = temp_dir("blob-upload-async-drop");
+        init_dirs(&dir).unwrap();
+        let gov = test_governor(1_000, 0);
+
+        let mut up = BlobUpload::start(&gov, &dir, 100).await.unwrap();
+        up.push(&wire_wrap(&[3u8; 10])).await.unwrap();
+        assert_eq!(tmp_files(&dir), 1);
+        drop(up);
+
+        // Cancellation is synchronous (no await in Drop); the blocking half
+        // finishes its current chunk and cleans up shortly after.
+        for _ in 0..200 {
+            if tmp_files(&dir) == 0 && gov.inflight_bytes() == 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(tmp_files(&dir), 0, "dropped upload leaked its temp file");
+        assert_eq!(gov.inflight_bytes(), 0, "dropped upload leaked its budget");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

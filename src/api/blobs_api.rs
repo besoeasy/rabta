@@ -9,7 +9,7 @@ use super::AppState;
 use super::events::run;
 use super::routes;
 use crate::error::{ApiError, ApiResult};
-use crate::store::blobs::{self, BlobSink, Install, Staged};
+use crate::store::blobs::{self, BlobUpload, Install, Staged};
 use crate::store::ingest::quota_err;
 
 // ---------------------------------------------------------------------------
@@ -72,15 +72,20 @@ fn upload_deadline(max_single_blob: u64) -> std::time::Duration {
 
 /// Stream one raw body into a verified temp file. Shared by the upload door
 /// and the blob reconciler.
+///
+/// The file writes and SHA-256 run on the blocking pool inside [`BlobUpload`];
+/// this loop only polls the body, forwards chunks over a bounded channel and
+/// enforces the per-frame idle timeout plus the overall deadline.
 pub(crate) async fn stage_body(n: &AppState, mut body: Body) -> ApiResult<Staged> {
     use axum::body::HttpBody;
-    let mut sink = BlobSink::start(&n.uploads, &n.cfg.data_dir, n.cfg.max_single_blob).await?;
+    let mut upload = BlobUpload::start(&n.uploads, &n.cfg.data_dir, n.cfg.max_single_blob).await?;
     let deadline = tokio::time::Instant::now() + upload_deadline(n.cfg.max_single_blob);
+    let mut received: u64 = 0;
 
     loop {
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
         if remaining.is_zero() {
-            sink.discard();
+            upload.discard().await;
             return Err(ApiError::timeout());
         }
         let next = tokio::time::timeout(
@@ -90,19 +95,20 @@ pub(crate) async fn stage_body(n: &AppState, mut body: Body) -> ApiResult<Staged
         .await;
         match next {
             Err(_) => {
-                sink.discard();
+                upload.discard().await;
                 return Err(ApiError::timeout());
             }
             Ok(Some(Ok(frame))) => {
-                if let Ok(chunk) = frame.into_data()
-                    && let Err(a) = sink.push(&chunk)
-                {
-                    sink.discard();
-                    return Err(a.into());
+                if let Ok(chunk) = frame.into_data() {
+                    received += chunk.len() as u64;
+                    if let Err(a) = upload.push(&chunk).await {
+                        upload.discard().await;
+                        return Err(a.into());
+                    }
                 }
             }
             Ok(Some(Err(_))) => {
-                sink.discard();
+                upload.discard().await;
                 return Err(ApiError::new(
                     StatusCode::BAD_REQUEST,
                     "bad_body",
@@ -113,12 +119,12 @@ pub(crate) async fn stage_body(n: &AppState, mut body: Body) -> ApiResult<Staged
         }
     }
 
-    if sink.written() == 0 {
-        sink.discard();
+    if received == 0 {
+        upload.discard().await;
         return Err(ApiError::empty_body());
     }
 
-    sink.finish().map_err(ApiError::from)
+    upload.finish().await.map_err(ApiError::from)
 }
 
 /// Finalize the public blob door: one accept-or-refuse transaction, then
@@ -215,6 +221,37 @@ mod tests {
 
         let err = stage_body(&n, Body::empty()).await.unwrap_err();
         assert_eq!(err.code, "empty_body");
+
+        drop(n);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The upload door validates the container while staging and hashes the
+    /// bytes it stored, not the plaintext.
+    #[tokio::test]
+    async fn stage_body_accepts_a_container_and_rejects_plaintext() {
+        use sha2::{Digest, Sha256};
+        let dir = temp_dir("blob-api-stage");
+        crate::store::blobs::init_dirs(&dir).unwrap();
+        let cfg = crate::config::Config::test_cfg(dir.clone(), 1_000_000);
+        let identity = crate::identity::NodeIdentity::generate();
+        let n = crate::api::Node::new(cfg, crate::db::Db::open(&dir), identity);
+
+        let jpeg: Vec<u8> = [[0xFF, 0xD8, 0xFF].as_slice(), &[0u8; 100][..]].concat();
+        let err = stage_body(&n, Body::from(axum::body::Bytes::from(jpeg)))
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "blob_not_encrypted");
+
+        let wrapped = crate::store::blobs::wire_wrap(&[9u8; 300]);
+        let staged = stage_body(&n, Body::from(axum::body::Bytes::from(wrapped.clone())))
+            .await
+            .unwrap();
+        let expect: [u8; 32] = Sha256::digest(&wrapped).into();
+        assert_eq!(staged.hash, expect);
+        assert_eq!(staged.size as usize, wrapped.len());
+        assert_eq!(std::fs::read(&staged.path).unwrap(), wrapped);
+        staged.discard();
 
         drop(n);
         let _ = std::fs::remove_dir_all(&dir);
