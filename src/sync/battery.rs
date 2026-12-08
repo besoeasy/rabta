@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 use rusqlite::{Connection, OptionalExtension, params};
 
 /// Sync request budget. Hardcoded — not a config knob.
@@ -21,7 +20,6 @@ pub const EVENT_SERVE_COST: f64 = 1.0;
 // Sync is only permitted at or above 75% battery capacity.
 pub const SYNC_FLOOR: f64 = SYNC_BATTERY_MAX * 0.75; // 750,000
 pub const READONLY_FLOOR: f64 = 0.0;
-pub const TIER_EXIT_MARGIN: f64 = 0.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tier {
@@ -47,14 +45,6 @@ impl Tier {
         }
     }
 
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Tier::ReadWrite => "readwrite",
-            Tier::SyncDisabled => "sync_disabled",
-            Tier::ReadOnly => "read_only",
-        }
-    }
-
     pub fn current(remaining: f64, _stored: Tier) -> Tier {
         if remaining <= 0.0 {
             Tier::ReadOnly
@@ -70,7 +60,6 @@ impl Tier {
 pub struct BatteryState {
     pub remaining: f64,
     pub regen_per_sec: f64,
-    pub tier: Tier,
 }
 
 impl BatteryState {
@@ -89,23 +78,6 @@ impl BatteryState {
     /// Local writes are permitted as long as battery > 0.
     pub fn local_admitted(&self) -> bool {
         self.remaining > 0.0
-    }
-}
-
-#[derive(Debug, Clone, Copy, Default)]
-pub struct ReconcileWork {
-    pub plain_events: usize,
-    pub blob_events: usize,
-    pub ranges_evaluated: usize,
-    pub events_served: usize,
-}
-
-impl ReconcileWork {
-    pub fn compute_cost(&self) -> f64 {
-        ((self.plain_events + self.blob_events) as f64 * EVENT_COST
-            + self.ranges_evaluated as f64 * RANGE_EVAL_COST
-            + self.events_served as f64 * EVENT_SERVE_COST)
-            .ceil()
     }
 }
 
@@ -151,7 +123,6 @@ pub fn refill_battery(
     Ok(BatteryState {
         remaining: battery,
         regen_per_sec,
-        tier,
     })
 }
 
@@ -213,21 +184,18 @@ mod tests {
         let state_full = BatteryState {
             remaining: 750_000.0,
             regen_per_sec: 10.0,
-            tier: Tier::ReadWrite,
         };
         assert!(state_full.sync_admitted());
 
         let state_above = BatteryState {
             remaining: 800_000.0,
             regen_per_sec: 10.0,
-            tier: Tier::ReadWrite,
         };
         assert!(state_above.sync_admitted());
 
         let state_below = BatteryState {
             remaining: 749_999.0,
             regen_per_sec: 10.0,
-            tier: Tier::SyncDisabled,
         };
         assert!(!state_below.sync_admitted());
     }
@@ -252,17 +220,7 @@ mod tests {
     }
 
     #[test]
-    fn compute_cost_charges_ranges_and_serves() {
-        let work = ReconcileWork {
-            plain_events: 2,
-            blob_events: 1,
-            ranges_evaluated: 4,
-            events_served: 10,
-        };
-        assert_eq!(
-            work.compute_cost(),
-            3.0 * EVENT_COST + 4.0 * RANGE_EVAL_COST + 10.0 * EVENT_SERVE_COST
-        );
+    fn serve_costs_are_nonzero() {
         const {
             assert!(REQUEST_COST > 0.0 && RANGE_EVAL_COST > 0.0 && EVENT_SERVE_COST > 0.0);
         }
