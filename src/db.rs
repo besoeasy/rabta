@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
@@ -158,8 +159,8 @@ impl Db {
         let c = Connection::open(&path).expect("cannot open /data/index.db");
         configure_connection(&c);
         c.pragma_update(None, "journal_mode", "WAL").ok();
-        c.execute_batch(SCHEMA).expect("schema init failed");
-        ensure_peer_last_seen(&c).expect("peer activity schema migration failed");
+        migrate(&c)
+            .unwrap_or_else(|e| panic!("database migration failed for {}: {e}", path.display()));
         crate::store::blobs::reconcile_blob_expiry(&c).ok();
         reconcile_counters(&c);
 
@@ -316,6 +317,10 @@ pub fn reconcile_counters(c: &Connection) {
     );
 }
 
+/// Schema produced by migration 1.
+///
+/// Frozen once shipped: later schema changes belong in a new migration, not
+/// here. It stays public for tests that need a working database.
 pub const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS events (
   id          BLOB(32) PRIMARY KEY,   -- raw sha256 digest
@@ -402,33 +407,242 @@ CREATE TABLE IF NOT EXISTS sync_blob_queue (
 );
 "#;
 
-/// Add peer activity tracking to databases created by older versions, then
-/// seed it from the timestamps those versions already recorded.
-fn ensure_peer_last_seen(c: &Connection) -> rusqlite::Result<()> {
-    let has_last_seen = {
-        let mut stmt = c.prepare("PRAGMA table_info(sync_peers)")?;
-        let columns = stmt.query_map([], |r| r.get::<_, String>(1))?;
-        columns
-            .filter_map(Result::ok)
-            .any(|name| name == "last_seen_at")
-    };
-    if !has_last_seen {
-        c.execute(
-            "ALTER TABLE sync_peers
-             ADD COLUMN last_seen_at INTEGER NOT NULL DEFAULT 0",
-            [],
-        )?;
+/// Ordered, append-only schema migrations tracked by `PRAGMA user_version`:
+/// migration `n` is `MIGRATIONS[n - 1]`, so a database at version `v` has had
+/// the first `v` migrations applied. Never edit or reorder a shipped entry;
+/// append a new one instead.
+const MIGRATIONS: &[&str] = &[SCHEMA];
+
+/// Schema version this binary builds.
+const SCHEMA_VERSION: u32 = MIGRATIONS.len() as u32;
+
+/// Bring the database to [`SCHEMA_VERSION`], one transaction per migration.
+///
+/// `user_version = 0` on a database that already has tables means it predates
+/// versioning. Such a database is adopted only when its shape matches
+/// migration 1 exactly; a mismatch is refused rather than silently stamped as
+/// migrated.
+fn migrate(c: &Connection) -> Result<(), String> {
+    let raw_version: i64 = c
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .map_err(|e| format!("cannot read user_version: {e}"))?;
+    let mut version =
+        u32::try_from(raw_version).map_err(|_| format!("invalid user_version {raw_version}"))?;
+    if version > SCHEMA_VERSION {
+        return Err(format!(
+            "database schema version {version} is newer than this binary supports \
+             (max {SCHEMA_VERSION}); upgrade Rabta or restore an older database"
+        ));
     }
-    c.execute(
-        "UPDATE sync_peers
-            SET last_seen_at = MAX(
-                COALESCE(last_success_at, 0),
-                COALESCE(last_error_at, 0)
-            )
-          WHERE last_seen_at = 0",
-        [],
-    )?;
+    if version == 0 && !is_empty_database(c).map_err(|e| format!("cannot inspect database: {e}"))? {
+        adopt_unversioned(c)?;
+        version = 1;
+    }
+    for (index, sql) in MIGRATIONS.iter().enumerate().skip(version as usize) {
+        apply_migration(c, index as u32 + 1, sql)?;
+    }
     Ok(())
+}
+
+/// A brand-new database file has no user tables yet.
+fn is_empty_database(c: &Connection) -> rusqlite::Result<bool> {
+    let tables: i64 = c.query_row(
+        "SELECT COUNT(*) FROM sqlite_master
+          WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+        [],
+        |r| r.get(0),
+    )?;
+    Ok(tables == 0)
+}
+
+fn apply_migration(c: &Connection, version: u32, sql: &str) -> Result<(), String> {
+    let tx = c
+        .unchecked_transaction()
+        .map_err(|e| format!("cannot start migration {version}: {e}"))?;
+    tx.execute_batch(sql)
+        .map_err(|e| format!("migration {version} failed: {e}"))?;
+    tx.pragma_update(None, "user_version", i64::from(version))
+        .map_err(|e| format!("cannot record migration {version}: {e}"))?;
+    tx.commit()
+        .map_err(|e| format!("cannot commit migration {version}: {e}"))
+}
+
+/// Adopt a database created before versioning, but only when its shape is
+/// exactly what migration 1 produces.
+fn adopt_unversioned(c: &Connection) -> Result<(), String> {
+    let expected = Connection::open_in_memory()
+        .and_then(|c| {
+            c.execute_batch(MIGRATIONS[0])?;
+            Ok(c)
+        })
+        .map_err(|e| format!("cannot build the expected schema: {e}"))?;
+    let expected = database_shape(&expected)
+        .map_err(|e| format!("cannot inspect the expected schema: {e}"))?;
+    let actual =
+        database_shape(c).map_err(|e| format!("cannot inspect the existing schema: {e}"))?;
+    if expected != actual {
+        return Err(format!(
+            "existing unversioned database does not match schema version 1 ({}); \
+             back it up and recreate it, exporting any data you need first",
+            describe_shape_mismatch(&expected, &actual)
+        ));
+    }
+    c.pragma_update(None, "user_version", 1)
+        .map_err(|e| format!("cannot adopt the existing database: {e}"))?;
+    tracing::info!("adopted existing unversioned database as schema version 1");
+    Ok(())
+}
+
+/// The comparable shape of a database: table columns and named indexes.
+#[derive(Debug, PartialEq, Eq)]
+struct DatabaseShape {
+    /// Table name -> sorted column descriptors. Column order is ignored
+    /// because older databases appended `sync_peers.last_seen_at` with
+    /// `ALTER TABLE`.
+    tables: BTreeMap<String, Vec<String>>,
+    /// Index name -> `table(columns) unique=…`.
+    indexes: BTreeMap<String, String>,
+}
+
+fn database_shape(c: &Connection) -> rusqlite::Result<DatabaseShape> {
+    let mut tables = BTreeMap::new();
+    let mut indexes = BTreeMap::new();
+
+    let table_names = {
+        let mut stmt = c.prepare(
+            "SELECT name FROM sqlite_master
+              WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
+              ORDER BY name",
+        )?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+
+    for table in table_names {
+        let mut columns = Vec::new();
+        {
+            let mut stmt = c.prepare(&format!("PRAGMA table_info({})", quote_ident(&table)))?;
+            let mut rows = stmt.query([])?;
+            while let Some(row) = rows.next()? {
+                let name: String = row.get(1)?;
+                let ty: String = row.get(2)?;
+                let not_null: i64 = row.get(3)?;
+                let default: Option<String> = row.get(4)?;
+                let pk: i64 = row.get(5)?;
+                let mut column = format!("{name} {ty}");
+                if not_null != 0 {
+                    column.push_str(" NOT NULL");
+                }
+                if let Some(default) = default {
+                    column.push_str(&format!(" DEFAULT {default}"));
+                }
+                if pk != 0 {
+                    column.push_str(&format!(" PK{pk}"));
+                }
+                columns.push(column);
+            }
+        }
+        columns.sort();
+        tables.insert(table.clone(), columns);
+
+        let mut stmt = c.prepare(&format!("PRAGMA index_list({})", quote_ident(&table)))?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let name: String = row.get(1)?;
+            let unique: i64 = row.get(2)?;
+            let origin: String = row.get(3)?;
+            if origin != "c" {
+                // Skip the autoindexes that PRIMARY KEY/UNIQUE constraints make.
+                continue;
+            }
+            let columns = {
+                let mut stmt = c.prepare(&format!("PRAGMA index_info({})", quote_ident(&name)))?;
+                let mut rows = stmt.query([])?;
+                let mut columns = Vec::new();
+                while let Some(row) = rows.next()? {
+                    let column: Option<String> = row.get(2)?;
+                    columns.push(column.unwrap_or_else(|| "<expression>".to_string()));
+                }
+                columns
+            };
+            indexes.insert(
+                name,
+                format!("{table}({}) unique={unique}", columns.join(",")),
+            );
+        }
+    }
+
+    Ok(DatabaseShape { tables, indexes })
+}
+
+fn quote_ident(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
+}
+
+fn describe_shape_mismatch(expected: &DatabaseShape, actual: &DatabaseShape) -> String {
+    let mut problems = Vec::new();
+    for (table, columns) in &expected.tables {
+        match actual.tables.get(table) {
+            None => problems.push(format!("missing table `{table}`")),
+            Some(found) if found != columns => {
+                let missing = columns
+                    .iter()
+                    .filter(|column| !found.contains(*column))
+                    .cloned()
+                    .collect::<Vec<_>>();
+                let extra = found
+                    .iter()
+                    .filter(|column| !columns.contains(*column))
+                    .cloned()
+                    .collect::<Vec<_>>();
+                let mut parts = Vec::new();
+                if !missing.is_empty() {
+                    parts.push(format!("missing {}", quote_list(&missing)));
+                }
+                if !extra.is_empty() {
+                    parts.push(format!("unexpected {}", quote_list(&extra)));
+                }
+                problems.push(format!("table `{table}`: {}", parts.join(", ")));
+            }
+            Some(_) => {}
+        }
+    }
+    for table in actual
+        .tables
+        .keys()
+        .filter(|table| !expected.tables.contains_key(table.as_str()))
+    {
+        problems.push(format!("unexpected table `{table}`"));
+    }
+    for (index, expected_desc) in &expected.indexes {
+        match actual.indexes.get(index) {
+            None => problems.push(format!("missing index `{index}`")),
+            Some(actual_desc) if actual_desc != expected_desc => problems.push(format!(
+                "index `{index}` is `{actual_desc}`, expected `{expected_desc}`"
+            )),
+            Some(_) => {}
+        }
+    }
+    for index in actual
+        .indexes
+        .keys()
+        .filter(|index| !expected.indexes.contains_key(index.as_str()))
+    {
+        problems.push(format!("unexpected index `{index}`"));
+    }
+    if problems.is_empty() {
+        "no structural difference found".to_string()
+    } else {
+        problems.join("; ")
+    }
+}
+
+fn quote_list(items: &[String]) -> String {
+    items
+        .iter()
+        .map(|item| format!("`{item}`"))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// O(1) budget totals from the counters table (never SUM(size) on hot paths).
@@ -485,36 +699,89 @@ mod tests {
     use super::*;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+    fn user_version(c: &Connection) -> i64 {
+        c.query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap()
+    }
+
     #[test]
-    fn peer_last_seen_migration_adds_and_backfills_column() {
+    fn fresh_database_reaches_version_1_and_is_not_remigrated() {
+        let dir = temp_dir("db-migrations");
+        let db = Db::open(&dir);
+        {
+            let c = db.writer.lock().unwrap();
+            assert_eq!(user_version(&c), 1);
+            // A re-run of migration 1 on the next open would recreate this.
+            c.execute_batch("DROP INDEX ev_created_id").unwrap();
+        }
+        drop(db);
+
+        let db = Db::open(&dir);
+        {
+            let c = db.writer.lock().unwrap();
+            assert_eq!(user_version(&c), 1);
+            let recreated: i64 = c
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master
+                      WHERE type = 'index' AND name = 'ev_created_id'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(recreated, 0, "migration 1 ran again on a migrated database");
+        }
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn matching_unversioned_database_is_adopted() {
         let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(SCHEMA).unwrap();
+
+        migrate(&c).unwrap();
+
+        assert_eq!(user_version(&c), 1);
+    }
+
+    #[test]
+    fn unversioned_database_with_appended_peer_column_is_adopted() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(SCHEMA).unwrap();
+        // Reproduce a database upgraded by the old ensure_peer_last_seen code:
+        // the column exists, but was appended after the original ones.
         c.execute_batch(
-            "CREATE TABLE sync_peers (
-                url TEXT PRIMARY KEY,
-                last_success_at INTEGER,
-                last_error TEXT,
-                last_error_at INTEGER
-            );
-            INSERT INTO sync_peers (url, last_success_at, last_error, last_error_at)
-            VALUES ('https://old.example', 150, 'boom', 180);",
+            "ALTER TABLE sync_peers DROP COLUMN last_seen_at;
+             ALTER TABLE sync_peers ADD COLUMN last_seen_at INTEGER NOT NULL DEFAULT 0;",
         )
         .unwrap();
 
-        ensure_peer_last_seen(&c).unwrap();
-        let seen: i64 = c
-            .query_row(
-                "SELECT last_seen_at FROM sync_peers WHERE url = 'https://old.example'",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(
-            seen, 180,
-            "migration should preserve the latest old timestamp"
-        );
+        migrate(&c).unwrap();
 
-        // Re-running startup migration is harmless.
-        ensure_peer_last_seen(&c).unwrap();
+        assert_eq!(user_version(&c), 1);
+    }
+
+    #[test]
+    fn mismatched_unversioned_database_is_refused() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(SCHEMA).unwrap();
+        c.execute_batch("DROP INDEX ev_created_id").unwrap();
+
+        let err = migrate(&c).unwrap_err();
+
+        assert!(
+            err.contains("does not match schema version 1"),
+            "unexpected error: {err}"
+        );
+        assert!(
+            err.contains("ev_created_id"),
+            "error should name the difference: {err}"
+        );
+        assert_eq!(
+            user_version(&c),
+            0,
+            "a mismatched database must not be marked as migrated"
+        );
     }
 
     #[test]
