@@ -34,7 +34,9 @@ fn temp_dir(tag: &str) -> std::path::PathBuf {
 fn test_state(dir: &std::path::Path) -> AppState {
     let cfg = crate::config::Config::test_cfg(dir.to_path_buf(), 10_000_000);
     let identity = crate::identity::NodeIdentity::generate();
-    crate::api::Node::new(cfg, crate::db::Db::open(dir), identity)
+    let db = crate::db::Db::open(dir);
+    let access = crate::store::blobs::AccessTracker::spawn(db.clone());
+    crate::api::Node::new(cfg, db, identity, access.tracker)
 }
 
 /// Insert one live row directly, without the publish verify path.

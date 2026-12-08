@@ -33,10 +33,9 @@ pub struct Node {
 pub type AppState = Arc<Node>;
 
 impl Node {
-    pub fn new(cfg: Config, db: Db, identity: NodeIdentity) -> AppState {
+    pub fn new(cfg: Config, db: Db, identity: NodeIdentity, access: AccessTracker) -> AppState {
         let uploads = UploadGovernor::from_config(&cfg);
         let dedup = Arc::new(crate::sync::dedup::IngressDedup::new());
-        let access = AccessTracker::start(db.clone());
         Arc::new(Node {
             cfg,
             db,

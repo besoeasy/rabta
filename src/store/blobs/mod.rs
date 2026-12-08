@@ -22,7 +22,7 @@ mod wire;
 mod test_util;
 
 pub use abort::Abort;
-pub use access::{AccessTracker, touch_blob};
+pub use access::{AccessFlusher, AccessTracker, touch_blob};
 pub use hygiene::{TMP_FILE_TTL, boot_hygiene, cleanup_tmp};
 pub use install::{
     BlobInsertResult, Install, UnlinkQueue, blob_is_claimed, delete_blob, delete_blob_with,

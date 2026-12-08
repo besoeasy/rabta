@@ -237,7 +237,9 @@ mod tests {
         crate::store::blobs::init_dirs(&dir).unwrap();
         let cfg = crate::config::Config::test_cfg(dir.clone(), 1_000_000);
         let identity = crate::identity::NodeIdentity::generate();
-        let n = crate::api::Node::new(cfg, crate::db::Db::open(&dir), identity);
+        let db = crate::db::Db::open(&dir);
+        let access = crate::store::blobs::AccessTracker::spawn(db.clone());
+        let n = crate::api::Node::new(cfg, db, identity, access.tracker);
 
         let err = stage_body(&n, Body::empty()).await.unwrap_err();
         assert_eq!(err.code, "empty_body");
@@ -255,7 +257,9 @@ mod tests {
         crate::store::blobs::init_dirs(&dir).unwrap();
         let cfg = crate::config::Config::test_cfg(dir.clone(), 1_000_000);
         let identity = crate::identity::NodeIdentity::generate();
-        let n = crate::api::Node::new(cfg, crate::db::Db::open(&dir), identity);
+        let db = crate::db::Db::open(&dir);
+        let access = crate::store::blobs::AccessTracker::spawn(db.clone());
+        let n = crate::api::Node::new(cfg, db, identity, access.tracker);
 
         let jpeg: Vec<u8> = [[0xFF, 0xD8, 0xFF].as_slice(), &[0u8; 100][..]].concat();
         let err = stage_body(&n, Body::from(axum::body::Bytes::from(jpeg)))

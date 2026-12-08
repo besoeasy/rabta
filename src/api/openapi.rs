@@ -212,7 +212,9 @@ mod tests {
         let dir = temp_dir("openapi-node-payload");
         let cfg = crate::config::Config::test_cfg(dir.clone(), 1_000_000);
         let identity = crate::identity::NodeIdentity::generate();
-        let state = crate::api::Node::new(cfg, crate::db::Db::open(&dir), identity);
+        let db = crate::db::Db::open(&dir);
+        let access = crate::store::blobs::AccessTracker::spawn(db.clone());
+        let state = crate::api::Node::new(cfg, db, identity, access.tracker);
         let axum::Json(payload) = crate::api::misc::node(axum::extract::State(state)).await;
         let payload = serde_json::to_value(payload).unwrap();
 

@@ -27,6 +27,33 @@ use api::routes;
 /// Bound on draining connections after SIGTERM/SIGINT.
 const SHUTDOWN_DRAIN: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// Owns background tasks so they can be joined during shutdown.
+struct Tasks {
+    handles: Vec<tokio::task::JoinHandle<()>>,
+}
+
+impl Tasks {
+    fn new() -> Self {
+        Self {
+            handles: Vec::new(),
+        }
+    }
+
+    fn spawn(&mut self, fut: impl std::future::Future<Output = ()> + Send + 'static) {
+        self.handles.push(tokio::spawn(fut));
+    }
+
+    fn push(&mut self, handle: tokio::task::JoinHandle<()>) {
+        self.handles.push(handle);
+    }
+
+    async fn join_all(self) {
+        for handle in self.handles {
+            let _ = handle.await;
+        }
+    }
+}
+
 fn data_dir() -> std::path::PathBuf {
     std::path::PathBuf::from(std::env::var("DATA").unwrap_or_else(|_| "/data".to_string()))
 }
@@ -101,7 +128,10 @@ async fn main() {
 
     // One flag stops the listener for graceful shutdown.
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
-    let state = api::Node::new(cfg.clone(), database.clone(), identity);
+    let mut tasks = Tasks::new();
+    let access = store::blobs::AccessTracker::spawn(database.clone());
+    tasks.push(access.handle);
+    let state = api::Node::new(cfg.clone(), database.clone(), identity, access.tracker);
 
     if !cfg.policy.is_empty() {
         tracing::info!(
@@ -117,7 +147,6 @@ async fn main() {
         }
     }
 
-    let mut worker_handles = Vec::new();
     if !cfg.sync_nodes.is_empty() {
         tracing::info!(
             nodes = cfg.sync_nodes.len(),
@@ -126,20 +155,20 @@ async fn main() {
         for peer in cfg.sync_nodes.clone() {
             let st = state.clone();
             let rx = shutdown_rx.clone();
-            worker_handles.push(tokio::spawn(async move {
+            tasks.spawn(async move {
                 sync::worker::run_peer_worker(st, peer, rx).await;
-            }));
+            });
         }
     }
 
     let app = router(state.clone());
 
     // Reaper: expiry sweep (Layer 1) + pressure cleanup every 5 minutes.
-    let reaper_handle = {
+    {
         let db = database.clone();
         let rcfg = cfg.clone();
         let mut rx = shutdown_rx.clone();
-        tokio::spawn(async move {
+        tasks.spawn(async move {
             let start = tokio::time::Instant::now() + store::reaper::REAPER_INTERVAL;
             let mut ticker = tokio::time::interval_at(start, store::reaper::REAPER_INTERVAL);
             ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -155,8 +184,8 @@ async fn main() {
                     }
                 }
             }
-        })
-    };
+        });
+    }
 
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
     let listener = tokio::net::TcpListener::bind(addr)
@@ -201,15 +230,7 @@ async fn main() {
     // completes immediately; anything still running after the window is
     // dropped with the runtime (boot-time hygiene requeues its work).
     let _ = shutdown_tx.send(true);
-    let mut handles = worker_handles;
-    handles.push(reaper_handle);
-    match tokio::time::timeout(SHUTDOWN_DRAIN, async {
-        for handle in handles {
-            let _ = handle.await;
-        }
-    })
-    .await
-    {
+    match tokio::time::timeout(SHUTDOWN_DRAIN, tasks.join_all()).await {
         Ok(()) => {}
         Err(_) => tracing::warn!(
             "background loops did not stop within {}s; exiting",
@@ -351,7 +372,9 @@ mod tests {
 
         let cfg = crate::config::Config::test_cfg(&dir, 1_000_000);
         let identity = crate::identity::NodeIdentity::generate();
-        let state = crate::api::Node::new(cfg, crate::db::Db::open(&dir), identity);
+        let db = crate::db::Db::open(&dir);
+        let access = crate::store::blobs::AccessTracker::spawn(db.clone());
+        let state = crate::api::Node::new(cfg, db, identity, access.tracker);
         let app = router(state);
 
         let post = |path: &str| {

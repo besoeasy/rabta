@@ -342,7 +342,9 @@ mod tests {
     fn test_state(dir: &std::path::Path) -> AppState {
         let cfg = crate::config::Config::test_cfg(dir, 10_000_000);
         let identity = crate::identity::NodeIdentity::generate();
-        crate::api::Node::new(cfg, crate::db::Db::open(dir), identity)
+        let db = crate::db::Db::open(dir);
+        let access = crate::store::blobs::AccessTracker::spawn(db.clone());
+        crate::api::Node::new(cfg, db, identity, access.tracker)
     }
 
     fn make_test_event(key: &SigningKey, collection: &str, now: i64) -> serde_json::Value {
@@ -634,7 +636,8 @@ mod tests {
         let cfg = crate::config::Config::test_cfg(&dir, 10_000_000);
         let identity = crate::identity::NodeIdentity::generate();
         let db = crate::db::Db::open(&dir);
-        let n = crate::api::Node::new(cfg, db.clone(), identity);
+        let access = crate::store::blobs::AccessTracker::spawn(db.clone());
+        let n = crate::api::Node::new(cfg, db.clone(), identity, access.tracker);
 
         let now = db
             .write(|c| {

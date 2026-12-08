@@ -529,11 +529,15 @@ mod tests {
 
         let cfg_a = crate::config::Config::test_cfg(&dir_a, 10_000_000);
         let identity_a = crate::identity::NodeIdentity::generate();
-        let state_a = crate::api::Node::new(cfg_a, crate::db::Db::open(&dir_a), identity_a);
+        let db_a = crate::db::Db::open(&dir_a);
+        let access_a = crate::store::blobs::AccessTracker::spawn(db_a.clone());
+        let state_a = crate::api::Node::new(cfg_a, db_a, identity_a, access_a.tracker);
 
         let cfg_b = crate::config::Config::test_cfg(&dir_b, 10_000_000);
         let identity_b = crate::identity::NodeIdentity::generate();
-        let state_b = crate::api::Node::new(cfg_b, crate::db::Db::open(&dir_b), identity_b);
+        let db_b = crate::db::Db::open(&dir_b);
+        let access_b = crate::store::blobs::AccessTracker::spawn(db_b.clone());
+        let state_b = crate::api::Node::new(cfg_b, db_b, identity_b, access_b.tracker);
 
         // Bind servers
         let listener_a = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -645,11 +649,15 @@ mod tests {
 
         let cfg_a = crate::config::Config::test_cfg(&dir_a, 10_000_000);
         let identity_a = crate::identity::NodeIdentity::generate();
-        let state_a = crate::api::Node::new(cfg_a, crate::db::Db::open(&dir_a), identity_a);
+        let db_a = crate::db::Db::open(&dir_a);
+        let access_a = crate::store::blobs::AccessTracker::spawn(db_a.clone());
+        let state_a = crate::api::Node::new(cfg_a, db_a, identity_a, access_a.tracker);
 
         let cfg_b = crate::config::Config::test_cfg(&dir_b, 10_000_000);
         let identity_b = crate::identity::NodeIdentity::generate();
-        let state_b = crate::api::Node::new(cfg_b, crate::db::Db::open(&dir_b), identity_b);
+        let db_b = crate::db::Db::open(&dir_b);
+        let access_b = crate::store::blobs::AccessTracker::spawn(db_b.clone());
+        let state_b = crate::api::Node::new(cfg_b, db_b, identity_b, access_b.tracker);
 
         let listener_a = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr_a = listener_a.local_addr().unwrap();

@@ -35,14 +35,21 @@ pub struct AccessTracker {
     tx: tokio::sync::mpsc::Sender<(BlobHash, i64)>,
 }
 
+/// Owns the flusher task so the caller can join it on shutdown.
+pub struct AccessFlusher {
+    pub tracker: AccessTracker,
+    pub handle: tokio::task::JoinHandle<()>,
+}
+
 impl AccessTracker {
-    pub fn start(db: Db) -> AccessTracker {
-        Self::start_with(db, ACCESS_FLUSH)
+    /// Spawn the access flusher and return both the tracker and its task handle.
+    pub fn spawn(db: Db) -> AccessFlusher {
+        Self::spawn_with(db, ACCESS_FLUSH)
     }
 
-    fn start_with(db: Db, flush_every: Duration) -> AccessTracker {
+    fn spawn_with(db: Db, flush_every: Duration) -> AccessFlusher {
         let (tx, mut rx) = tokio::sync::mpsc::channel(ACCESS_QUEUE);
-        tokio::spawn(async move {
+        let handle = tokio::spawn(async move {
             let mut pending: std::collections::HashMap<BlobHash, i64> =
                 std::collections::HashMap::new();
             let mut ticker = tokio::time::interval(flush_every);
@@ -65,7 +72,10 @@ impl AccessTracker {
                 }
             }
         });
-        AccessTracker { tx }
+        AccessFlusher {
+            tracker: AccessTracker { tx },
+            handle,
+        }
     }
 
     /// Record one successful read. Never blocks and never fails the read.
@@ -174,7 +184,8 @@ mod tests {
         })
         .await;
 
-        let tracker = AccessTracker::start_with(db.clone(), Duration::from_millis(25));
+        let flusher = AccessTracker::spawn_with(db.clone(), Duration::from_millis(25));
+        let tracker = flusher.tracker;
         tracker.record(BlobHash::new(hash), 12_000);
 
         let deadline = std::time::Instant::now() + Duration::from_secs(2);

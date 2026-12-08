@@ -525,7 +525,9 @@ mod tests {
             "https://peer-b.example.com".into(),
         ];
         let identity = crate::identity::NodeIdentity::generate();
-        let n = crate::api::Node::new(cfg, crate::db::Db::open(&dir), identity);
+        let db = crate::db::Db::open(&dir);
+        let access = crate::store::blobs::AccessTracker::spawn(db.clone());
+        let n = crate::api::Node::new(cfg, db, identity, access.tracker);
         let Json(body) = node(State(n.clone())).await;
         let body = serde_json::to_value(&body).unwrap();
         assert_eq!(body["node_id"], n.identity.node_id_hex());
@@ -556,7 +558,9 @@ mod tests {
         let mut cfg = crate::config::Config::test_cfg(dir.clone(), 1_000_000);
         cfg.bitcoin = Some("bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4".into());
         let identity = crate::identity::NodeIdentity::generate();
-        let n = crate::api::Node::new(cfg, crate::db::Db::open(&dir), identity);
+        let db = crate::db::Db::open(&dir);
+        let access = crate::store::blobs::AccessTracker::spawn(db.clone());
+        let n = crate::api::Node::new(cfg, db, identity, access.tracker);
         let Json(body) = node(State(n.clone())).await;
         let body = serde_json::to_value(&body).unwrap();
         assert_eq!(body["donate"], "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4");
@@ -612,7 +616,9 @@ mod tests {
         let dir = temp_dir(tag);
         let cfg = crate::config::Config::test_cfg(dir.clone(), 1_000_000);
         let identity = crate::identity::NodeIdentity::generate();
-        let state = crate::api::Node::new(cfg, crate::db::Db::open(&dir), identity);
+        let db = crate::db::Db::open(&dir);
+        let access = crate::store::blobs::AccessTracker::spawn(db.clone());
+        let state = crate::api::Node::new(cfg, db, identity, access.tracker);
         (state, dir)
     }
 
