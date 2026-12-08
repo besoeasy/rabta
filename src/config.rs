@@ -360,7 +360,13 @@ fn free_bytes(dir: &std::path::Path) -> Option<u64> {
             return None;
         }
         let avail = st.f_bavail as u64;
-        let bsize = st.f_bsize as u64;
+        // f_frsize is the fragment size space is actually accounted in;
+        // f_bsize is only the preferred I/O size and can overstate free bytes.
+        let bsize = if st.f_frsize > 0 {
+            st.f_frsize as u64
+        } else {
+            st.f_bsize as u64
+        };
         Some(avail.saturating_mul(bsize))
     }
 }

@@ -203,11 +203,11 @@ impl BlobSink {
         data_dir: &Path,
         max_single: u64,
     ) -> Result<BlobSink, Abort> {
-        if matches!(
-            crate::config::free_bytes_opt(data_dir),
-            Some(free) if free < permit.governor.free_floor
-        ) {
-            return Err(Abort::DiskFull);
+        // Fail closed: if free space cannot be determined, refuse the upload
+        // rather than writing into an unknown disk budget.
+        match crate::config::free_bytes_opt(data_dir) {
+            Some(free) if free >= permit.governor.free_floor => {}
+            _ => return Err(Abort::DiskFull),
         }
         let (path, file) = create_temp_file(data_dir)
             .map_err(|e| Abort::Io(format!("cannot create temp file: {e}")))?;
