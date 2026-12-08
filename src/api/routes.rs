@@ -11,6 +11,9 @@ pub const API_VERSION: &str = "v1";
 /// Versioned prefix for every public API route.
 pub const PREFIX: &str = "/api/v1";
 
+/// Prometheus metrics for this process. Operational endpoint, mounted outside
+/// [`PREFIX`] because it is not part of the client API.
+pub const METRICS: &str = "/metrics";
 /// JSON route index.
 pub const INDEX: &str = "/api/v1";
 /// Liveness probe.

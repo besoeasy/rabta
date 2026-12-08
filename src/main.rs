@@ -9,6 +9,7 @@ mod error;
 mod identity;
 mod store;
 mod sync;
+mod telemetry;
 
 use std::future::IntoFuture;
 use std::net::SocketAddr;
@@ -16,6 +17,8 @@ use std::net::SocketAddr;
 use axum::Router;
 use axum::routing::{get, head, post, put};
 use tower_http::timeout::TimeoutLayer;
+use tower_http::trace::{DefaultMakeSpan, DefaultOnResponse, TraceLayer};
+use tracing::Level;
 
 use api::AppState;
 use api::routes;
@@ -27,14 +30,25 @@ fn data_dir() -> std::path::PathBuf {
     std::path::PathBuf::from(std::env::var("DATA").unwrap_or_else(|_| "/data".to_string()))
 }
 
+/// Install the subscriber: `RUST_LOG` filters, `LOG_FORMAT=json` switches the
+/// output from the human-readable default to one JSON object per event.
+fn init_tracing() {
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+    let json = std::env::var("LOG_FORMAT").is_ok_and(|v| v.eq_ignore_ascii_case("json"));
+    if json {
+        tracing_subscriber::fmt()
+            .json()
+            .with_env_filter(filter)
+            .init();
+    } else {
+        tracing_subscriber::fmt().with_env_filter(filter).init();
+    }
+}
+
 #[tokio::main]
 async fn main() {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
-        )
-        .init();
+    init_tracing();
 
     let dir = data_dir();
     if let Err(e) = std::fs::create_dir_all(&dir) {
@@ -247,6 +261,7 @@ pub(crate) fn router(state: AppState) -> Router {
         .route("/ui/{*path}", get(api::misc::ui_asset))
         .route(routes::INDEX, get(api::misc::api_index))
         .route(routes::OPENAPI, get(api::openapi::serve))
+        .route(routes::METRICS, get(telemetry::metrics))
         .merge(sync_router)
         .nest(routes::PREFIX, v1)
         .with_state(state)
@@ -255,6 +270,15 @@ pub(crate) fn router(state: AppState) -> Router {
             api::misc::node_header,
         ))
         .layer(axum::middleware::from_fn(cors_middleware))
+        .layer(axum::middleware::from_fn(telemetry::track))
+        // Outermost: one span per request with a completion log carrying
+        // method, path, status and latency. INFO keeps it visible at the
+        // default RUST_LOG=info.
+        .layer(
+            TraceLayer::new_for_http()
+                .make_span_with(DefaultMakeSpan::new().level(Level::INFO))
+                .on_response(DefaultOnResponse::new().level(Level::INFO)),
+        )
 }
 
 async fn cors_middleware(

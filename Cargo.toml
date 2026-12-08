@@ -11,7 +11,7 @@ keywords = ["local-first", "self-hosted", "peer-sync", "event-store", "encrypted
 
 [dependencies]
 axum = { version = "0.8" }
-tower-http = { version = "0.6", features = ["timeout"] }
+tower-http = { version = "0.6", features = ["timeout", "trace"] }
 tokio = { version = "1", features = ["full"] }
 tokio-util = { version = "0.7", features = ["io"] }
 serde = { version = "1", features = ["derive"] }
@@ -24,7 +24,7 @@ ed25519-dalek = "2"
 getrandom = "0.2"
 rusqlite = { version = "0.37", features = ["bundled"] }
 tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 libc = "0.2"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "json"] }
 
