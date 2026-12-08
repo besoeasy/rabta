@@ -227,7 +227,7 @@
   .width-picker code{font-size:0.65625rem;letter-spacing:.02em;color:var(--ink);min-width:2ch;text-align:right}
   .board-count{font-family:var(--mono);font-size:0.5625rem;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--blue);font-variant-numeric:tabular-nums;margin-left:auto}
 
-  .canvas-wrap{position:relative;width:100%;max-width:500px;aspect-ratio:1/1;border:1px solid var(--line);border-radius:var(--r);overflow:hidden;background:rgba(255,255,255,.02);cursor:crosshair;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+  .canvas-wrap{position:relative;width:100%;max-width:1000px;aspect-ratio:2/1;border:1px solid var(--line);border-radius:var(--r);overflow:hidden;background:rgba(255,255,255,.02);cursor:crosshair;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
   #draw-canvas,#draft-canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
   #draft-canvas{pointer-events:none}
   .board-meta{display:flex;justify-content:space-between;gap:12px;margin-top:10px;font-family:var(--mono);font-size:0.59375rem;letter-spacing:.06em;color:var(--muted);flex-wrap:wrap}

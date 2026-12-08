@@ -1,7 +1,8 @@
 import { computed, onMounted, onUnmounted, ref } from '../lib/vue.js';
 
 const COLLECTION = 'shared/canvas';
-const SIZE = 1000;
+const WIDTH = 1000;
+const HEIGHT = 500;
 const MAX_POINTS = 1024;
 const MIN_STEP = 2;
 const COLORS = ['#c7f36b', '#79d4c5', '#62d8f2', '#8cb4ff', '#b39bff', '#f28bd2', '#ff8a80', '#ffb86b', '#f5d76e', '#d5dae2'];
@@ -177,7 +178,7 @@ export default {
         for (const point of data.pts) {
           if (!Array.isArray(point) || point.length !== 2) return null;
           const [x, y] = point;
-          if (!Number.isInteger(x) || x < 0 || x >= SIZE || !Number.isInteger(y) || y < 0 || y >= SIZE) return null;
+          if (!Number.isInteger(x) || x < 0 || x >= WIDTH || !Number.isInteger(y) || y < 0 || y >= HEIGHT) return null;
           pts.push([x, y]);
         }
         if (typeof data.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(data.color)) return null;
@@ -252,7 +253,7 @@ export default {
 
       const paintCanvas = () => {
         drawDirty = false;
-        ctx.clearRect(0, 0, SIZE, SIZE);
+        ctx.clearRect(0, 0, WIDTH, HEIGHT);
         const ordered = Array.from(strokes.values()).sort(compareEvents);
         for (const stroke of ordered) drawStroke(ctx, stroke);
       };
@@ -378,15 +379,15 @@ export default {
       /* Freehand drawing: pointer press starts a stroke, movement appends points. */
       const canvasPoint = (event) => {
         const rect = canvas.getBoundingClientRect();
-        const x = Math.round((event.clientX - rect.left) / rect.width * SIZE);
-        const y = Math.round((event.clientY - rect.top) / rect.height * SIZE);
-        return [Math.min(SIZE - 1, Math.max(0, x)), Math.min(SIZE - 1, Math.max(0, y))];
+        const x = Math.round((event.clientX - rect.left) / rect.width * WIDTH);
+        const y = Math.round((event.clientY - rect.top) / rect.height * HEIGHT);
+        return [Math.min(WIDTH - 1, Math.max(0, x)), Math.min(HEIGHT - 1, Math.max(0, y))];
       };
       let drawing = false;
       let drawPointerId = null;
       let currentPoints = [];
       const drawDraft = () => {
-        draftCtx.clearRect(0, 0, SIZE, SIZE);
+        draftCtx.clearRect(0, 0, WIDTH, HEIGHT);
         if (!currentPoints.length) return;
         drawStroke(draftCtx, { pts: currentPoints, color: selectedColor.value, width: selectedWidth.value });
       };
@@ -396,7 +397,7 @@ export default {
         drawPointerId = null;
         const points = currentPoints;
         currentPoints = [];
-        draftCtx.clearRect(0, 0, SIZE, SIZE);
+        draftCtx.clearRect(0, 0, WIDTH, HEIGHT);
         if (points.length) publishStroke(points);
       };
       const onPointerDown = (event) => {
@@ -479,10 +480,10 @@ export default {
         </label>
       </div>
       <div class="canvas-wrap">
-        <canvas id="draw-canvas" ref="drawCanvas" width="1000" height="1000" role="img" aria-label="Shared drawing canvas, 1000 by 1000"></canvas>
-        <canvas id="draft-canvas" ref="draftCanvas" width="1000" height="1000" aria-hidden="true"></canvas>
+        <canvas id="draw-canvas" ref="drawCanvas" width="1000" height="500" role="img" aria-label="Shared drawing canvas, 1000 by 500"></canvas>
+        <canvas id="draft-canvas" ref="draftCanvas" width="1000" height="500" aria-hidden="true"></canvas>
       </div>
-      <div class="board-meta"><span>1000&times;1000 canvas</span><span>latest {{ maxStrokes }} shown &middot; strokes last 1 day</span></div>
+      <div class="board-meta"><span>1000&times;500 canvas</span><span>latest {{ maxStrokes }} shown &middot; strokes last 1 day</span></div>
       <p class="game-hint">{{ hint }}</p>
       <p class="grid-back"><a href="#top">↑ Back to top</a></p>
     </section>
