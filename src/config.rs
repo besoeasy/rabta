@@ -189,12 +189,10 @@ fn env_or(name: &str, default: &str) -> String {
 /// Malformed lines and unknown keys refuse to boot rather than being
 /// silently ignored — a typo'd `port=` must not quietly boot on defaults.
 fn read_env_file(path: PathBuf) -> HashMap<String, String> {
-    // DATA and RUST_LOG are consumed from the process environment only;
-    // they are accepted here for compatibility but have no effect from
-    // the file (the file's location already depends on DATA).
-    const KNOWN_SETTINGS: [&str; 8] = [
-        "PORT", "DATA", "STORAGE", "POLICY", "SYNC", "REGEN", "BITCOIN", "RUST_LOG",
-    ];
+    // DATA and RUST_LOG come from the process environment only: the file's
+    // location already depends on DATA, and the log filter is installed
+    // before this file is read.
+    const KNOWN_SETTINGS: [&str; 6] = ["PORT", "STORAGE", "POLICY", "SYNC", "REGEN", "BITCOIN"];
     let mut map = HashMap::new();
     let Ok(body) = std::fs::read_to_string(&path) else {
         return map;
