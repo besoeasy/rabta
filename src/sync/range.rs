@@ -91,35 +91,6 @@ pub fn fetch_event_ids_in_range(
     Ok(ids)
 }
 
-/// Fetch full event JSON values for live events in the given range up to limit.
-#[allow(dead_code)]
-pub fn fetch_events_in_range(
-    c: &Connection,
-    now: i64,
-    start: i64,
-    end: i64,
-    limit: usize,
-) -> rusqlite::Result<Vec<serde_json::Value>> {
-    let sql = format!(
-        "SELECT data FROM events WHERE {} AND created_at >= ?2 AND created_at < ?3 AND {RECONCILE_VISIBLE} ORDER BY created_at ASC, id ASC LIMIT ?4",
-        live_clause(1)
-    );
-    let mut stmt = c.prepare(&sql)?;
-    let rows = stmt.query_map(params![now, start, end, limit as i64], |r| {
-        let raw: Vec<u8> = r.get(0)?;
-        Ok(raw)
-    })?;
-
-    let mut events = Vec::new();
-    for r in rows {
-        let bytes = r?;
-        if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes) {
-            events.push(v);
-        }
-    }
-    Ok(events)
-}
-
 /// Fetch full event JSON values for the given list of event IDs, live ones only.
 pub fn fetch_events_by_ids(
     c: &Connection,
