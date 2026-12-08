@@ -42,7 +42,7 @@
   .num{font-variant-numeric:tabular-nums slashed-zero}
 
   /* ---------- atmosphere ---------- */
-  .page{position:relative;max-width:64rem;margin:0 auto;padding:0 28px 72px}
+  .page{position:relative;max-width:1200px;margin:0 auto;padding:0 28px 72px}
   .dots{position:absolute;inset:0 0 auto;height:760px;pointer-events:none;z-index:0;
     background-image:radial-gradient(circle at 1px 1px, rgba(255,255,255,.13) 1px, transparent 0);
     background-size:24px 24px;
