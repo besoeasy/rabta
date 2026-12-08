@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use reqwest::Client;
@@ -74,12 +75,15 @@ pub fn next_pending_blobs(
     Ok(items)
 }
 
-pub fn mark_blob_downloading(c: &Connection, hash: &BlobHash) -> rusqlite::Result<()> {
-    c.execute(
-        "UPDATE sync_blob_queue SET state = 'downloading' WHERE hash = ?1",
+/// Claim one pending queue row for download. Returns false when another
+/// worker won the race, so callers never download the same blob twice.
+pub fn mark_blob_downloading(c: &Connection, hash: &BlobHash) -> rusqlite::Result<bool> {
+    let claimed = c.execute(
+        "UPDATE sync_blob_queue SET state = 'downloading'
+         WHERE hash = ?1 AND state = 'pending'",
         params![hash],
     )?;
-    Ok(())
+    Ok(claimed > 0)
 }
 
 pub fn mark_blob_completed(c: &Connection, hash: &BlobHash) -> rusqlite::Result<()> {
@@ -111,6 +115,20 @@ pub fn reset_interrupted_downloads(c: &Connection, now: i64) -> rusqlite::Result
          WHERE state = 'downloading'",
         params![now],
     )
+}
+
+/// Per-process counter that keeps concurrent downloads of the same blob on
+/// distinct temp files. Two peer workers may race to download one hash; a
+/// shared path would let one truncate or delete the other's bytes.
+static DOWNLOAD_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn download_tmp_path(data_dir: &Path, hash: &BlobHash) -> PathBuf {
+    let seq = DOWNLOAD_SEQ.fetch_add(1, Ordering::Relaxed);
+    data_dir.join("tmp").join(format!(
+        "sync-blob-{}-{}-{seq}.tmp",
+        hash.to_hex(),
+        std::process::id()
+    ))
 }
 
 /// Upload a locally stored blob to a remote peer.
@@ -164,7 +182,7 @@ pub async fn download_blob(
     tokio::fs::create_dir_all(&tmp_dir)
         .await
         .map_err(|e| e.to_string())?;
-    let tmp_file_path = tmp_dir.join(format!("sync-blob-{}.tmp", hash_hex));
+    let tmp_file_path = download_tmp_path(data_dir, hash);
 
     let mut resp = client
         .get(&url)
@@ -289,6 +307,32 @@ mod tests {
 
         // Idempotent: a second boot reset finds nothing.
         assert_eq!(reset_interrupted_downloads(&c, 2_000).unwrap(), 0);
+    }
+
+    #[test]
+    fn download_temp_paths_are_unique_per_attempt() {
+        let dir = temp_dir("sync-blob-paths");
+        let hash = BlobHash::new([9u8; 32]);
+        let a = download_tmp_path(&dir, &hash);
+        let b = download_tmp_path(&dir, &hash);
+        assert_ne!(a, b, "two attempts shared a temp path");
+        assert_eq!(a.parent(), Some(dir.join("tmp").as_path()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mark_downloading_claims_a_pending_row_once() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(crate::db::SCHEMA).unwrap();
+        c.execute(
+            "INSERT INTO sync_blob_queue (hash, state, attempts, next_attempt_at, first_seen_at)
+             VALUES (?1, 'pending', 0, 0, 100)",
+            params![&[1u8; 32][..]],
+        )
+        .unwrap();
+        let hash = BlobHash::new([1u8; 32]);
+        assert!(mark_blob_downloading(&c, &hash).unwrap());
+        assert!(!mark_blob_downloading(&c, &hash).unwrap());
     }
 
     /// A peer serving zero bytes is refused before the digest compare: the

@@ -329,10 +329,15 @@ pub async fn run_peer_worker(
 
                     for item in pending_blobs {
                         let hash = item.hash;
-                        let _ = state
+                        let claimed = state
                             .db
                             .write(move |c| super::blob::mark_blob_downloading(c, &hash))
-                            .await;
+                            .await
+                            .unwrap_or(false);
+                        if !claimed {
+                            // Another peer worker claimed this blob first.
+                            continue;
+                        }
 
                         let dl_res = tokio::select! {
                             res = super::blob::download_blob(
