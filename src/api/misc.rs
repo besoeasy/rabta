@@ -106,6 +106,10 @@ fn ui_asset_lookup(path: &str) -> Option<(&'static str, &'static [u8])> {
             "text/javascript; charset=utf-8",
             include_bytes!("../../ui/components/agent-prompt.js"),
         )),
+        "components/node-sigil.js" => Some((
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../ui/components/node-sigil.js"),
+        )),
         "vendor/vue.global.prod.js" => Some((
             "text/javascript; charset=utf-8",
             include_bytes!("../../ui/vendor/vue.global.prod.js"),
