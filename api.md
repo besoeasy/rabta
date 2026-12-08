@@ -202,7 +202,7 @@ Writes cost battery. `STORAGE` bounds capacity and TTL bounds time; evicted data
 
 ## Configuration
 
-Set variables in the environment or in `/data/config.env` as `KEY=VALUE` lines; the environment wins. Invalid values refuse to boot.
+Set variables in the environment or in `/data/config.env` as `KEY=VALUE` lines; the environment wins. `DATA` and `RUST_LOG` are environment-only. Invalid values refuse to boot.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
