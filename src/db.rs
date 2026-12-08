@@ -27,6 +27,10 @@ struct ReaderPool {
     state: Mutex<ReaderPoolState>,
     available: Condvar,
     max: usize,
+    /// Caps the one-off readers opened when the pool is saturated. Without
+    /// it every timed-out waiter would open its own connection, up to the
+    /// blocking pool size, each with its own page cache and file handles.
+    overflow: Arc<tokio::sync::Semaphore>,
 }
 
 struct ReaderPoolState {
@@ -40,6 +44,9 @@ struct ReaderGuard {
 }
 
 const READER_POOL_MAX: usize = 64;
+/// Extra one-off readers allowed when the pool is saturated. Beyond this,
+/// reads queue on the writer instead of growing the connection count.
+const READER_OVERFLOW_MAX: usize = 8;
 /// A read that cannot obtain a pooled connection within this window falls back
 /// to the writer instead of waiting on the condvar forever.
 const READER_WAIT: Duration = Duration::from_secs(5);
@@ -65,6 +72,7 @@ impl ReaderPool {
             }),
             available: Condvar::new(),
             max: READER_POOL_MAX,
+            overflow: Arc::new(tokio::sync::Semaphore::new(READER_OVERFLOW_MAX)),
         }
     }
 
@@ -217,29 +225,32 @@ impl Db {
             Err(e) => {
                 // The reader pool is an optimization, not a requirement. Prefer
                 // a one-off read-only connection so a busy pool does not
-                // serialize reads on (and stall) the writer.
-                match open_reader(&path) {
-                    Ok(c) => {
-                        tracing::warn!(
-                            error = %e,
-                            "reader pool unavailable; using a one-off reader"
-                        );
-                        f(&c)
-                    }
-                    Err(open_err) => {
-                        // Last resort: the writer still completes the read, but
-                        // this is the only path that can block writes.
-                        tracing::warn!(
-                            error = %e,
-                            open_error = %open_err,
-                            "reader pool unavailable; falling back to the writer"
-                        );
-                        let c = writer
-                            .lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner());
-                        f(&c)
+                // serialize reads on (and stall) the writer, but keep the
+                // overflow bounded.
+                if let Ok(_permit) = pool.overflow.clone().try_acquire_owned() {
+                    match open_reader(&path) {
+                        Ok(c) => {
+                            tracing::warn!(
+                                error = %e,
+                                "reader pool unavailable; using a one-off reader"
+                            );
+                            return f(&c);
+                        }
+                        Err(open_err) => {
+                            tracing::warn!(
+                                error = %e,
+                                open_error = %open_err,
+                                "reader pool unavailable; falling back to the writer"
+                            );
+                        }
                     }
                 }
+                // Last resort: the writer still completes the read, but this
+                // is the only path that can block writes.
+                let c = writer
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                f(&c)
             }
         })
         .await
