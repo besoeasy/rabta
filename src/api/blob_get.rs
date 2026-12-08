@@ -5,6 +5,7 @@ use axum::response::{IntoResponse, Response};
 
 use super::AppState;
 use super::events::run;
+use super::routes;
 use crate::error::{ApiError, ApiResult};
 use crate::store::blobs;
 use crate::types::BlobHash;
@@ -72,6 +73,42 @@ fn record_read(n: &AppState, hash: BlobHash, last_access_at: i64, now: i64) {
     n.access.record(hash, now);
 }
 
+#[utoipa::path(
+    get,
+    path = routes::BLOB_BY_HASH,
+    tag = "blobs",
+    operation_id = "downloadBlob",
+    summary = "Download a blob",
+    description = "Streams the blob with ETag, cache, and range support. A successful read records access but never extends the blob deadline.",
+    params(
+        ("hash" = BlobHash, Path, description = "64-hex SHA-256 of the raw blob body."),
+        ("Range" = Option<String>, Header, description = "One `bytes=from-to` range. Malformed or unsatisfiable ranges return the full blob."),
+        ("If-None-Match" = Option<String>, Header, description = "A quoted ETag, the bare value, or `*`. A match returns 304."),
+    ),
+    responses(
+        (status = 200, description = "The full blob, or the full blob when a range is unsatisfiable.", body = Vec<u8>,
+            headers(
+                ("Content-Type" = String, description = "Always `application/octet-stream`."),
+                ("ETag" = String, description = "Quoted blob hash."),
+                ("Cache-Control" = String, description = "Always `public, max-age=3600`."),
+                ("Accept-Ranges" = String, description = "Always `bytes`."),
+                ("X-Content-Type-Options" = String, description = "Always `nosniff`."),
+                ("Content-Length" = i64, description = "Blob size in bytes."),
+            )),
+        (status = 206, description = "The requested byte range.", body = Vec<u8>,
+            headers(
+                ("Content-Range" = String, description = "The served byte range and full size."),
+                ("Content-Length" = i64, description = "Range length in bytes."),
+            )),
+        (status = 304, description = "The client's ETag matches; no body.",
+            headers(
+                ("ETag" = String, description = "Quoted blob hash."),
+                ("Cache-Control" = String, description = "Always `public, max-age=3600`."),
+            )),
+        (status = 404, description = "Unknown, expired, or malformed hash (`not_found`).", body = crate::error::ErrorBody),
+        (status = 500, description = "Storage failure (`internal`).", body = crate::error::ErrorBody),
+    ),
+)]
 pub async fn get(
     State(n): State<AppState>,
     headers: HeaderMap,
@@ -80,6 +117,35 @@ pub async fn get(
     run(get_inner(n, headers, hash_hex, false).await)
 }
 
+#[utoipa::path(
+    head,
+    path = routes::BLOB_BY_HASH,
+    tag = "blobs",
+    operation_id = "headBlob",
+    summary = "Blob metadata",
+    description = "Same headers and miss behavior as GET, with no body. A hit records access.",
+    params(
+        ("hash" = BlobHash, Path, description = "64-hex SHA-256 of the raw blob body."),
+        ("If-None-Match" = Option<String>, Header, description = "A quoted ETag, the bare value, or `*`. A match returns 304."),
+    ),
+    responses(
+        (status = 200, description = "The blob exists; headers describe it.",
+            headers(
+                ("Content-Type" = String, description = "Always `application/octet-stream`."),
+                ("ETag" = String, description = "Quoted blob hash."),
+                ("Cache-Control" = String, description = "Always `public, max-age=3600`."),
+                ("Accept-Ranges" = String, description = "Always `bytes`."),
+                ("Content-Length" = i64, description = "Blob size in bytes."),
+            )),
+        (status = 304, description = "The client's ETag matches; no body.",
+            headers(
+                ("ETag" = String, description = "Quoted blob hash."),
+                ("Cache-Control" = String, description = "Always `public, max-age=3600`."),
+            )),
+        (status = 404, description = "Unknown, expired, or malformed hash (`not_found`).", body = crate::error::ErrorBody),
+        (status = 500, description = "Storage failure (`internal`).", body = crate::error::ErrorBody),
+    ),
+)]
 pub async fn head(
     State(n): State<AppState>,
     headers: HeaderMap,

@@ -5,12 +5,13 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use futures_core::Stream;
 use serde::Deserialize;
+#[cfg(test)]
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
-use super::AppState;
+use super::{AppState, dto, routes};
 use crate::error::{ApiError, ApiResult};
 use crate::store::events::{self, ListFilters, ListedRow};
 use crate::store::ingest;
@@ -32,6 +33,26 @@ const EVENT_BODY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1
 // POST /api/v1/events — publish (application/json only)
 // ---------------------------------------------------------------------------
 
+#[utoipa::path(
+    post,
+    path = routes::EVENTS,
+    tag = "events",
+    operation_id = "publishEvent",
+    summary = "Publish a signed envelope",
+    description = "Validates the canonical envelope, its SHA-256 id, and its Ed25519 signature, then stores it. Republishing the same id is idempotent and adds no bytes.",
+    request_body = dto::EventEnvelope,
+    responses(
+        (status = 201, description = "Event stored.", body = dto::PublishResponse),
+        (status = 200, description = "Event already stored; no bytes added.", body = dto::PublishResponse),
+        (status = 400, description = "Malformed JSON or an invalid field (`bad_json`, `bad_collection`, `bad_label`, `bad_blobs`, `bad_owner`, `ttl_range`).", body = crate::error::ErrorBody),
+        (status = 401, description = "The signature does not verify (`bad_sig`).", body = crate::error::ErrorBody),
+        (status = 408, description = "The request body did not arrive within 15 seconds (`timeout`).", body = crate::error::ErrorBody),
+        (status = 413, description = "The envelope exceeds 100,000 bytes (`too_large`).", body = crate::error::ErrorBody),
+        (status = 429, description = "Battery empty; writes are refused until it regenerates (`battery_empty`).", body = crate::error::ErrorBody),
+        (status = 500, description = "Storage failure (`internal`).", body = crate::error::ErrorBody),
+        (status = 507, description = "Storage is at the admission watermark (`at_watermark`).", body = crate::error::ErrorBody),
+    ),
+)]
 pub async fn publish(State(n): State<AppState>, req: Request<Body>) -> Response {
     // The one event door: envelope JSON only. Blobs are a separate plane and
     // their bytes are never embedded in an event; `blobs` only references them.
@@ -72,10 +93,14 @@ pub async fn publish_envelope(n: AppState, bytes: Vec<u8>) -> ApiResult<Response
     let ev = events::parse_and_verify(&bytes, now)?;
     let inserted = ingest::event(&n, ev.clone()).await?;
 
-    let body = json!({
-        "status": if inserted { "stored" } else { "duplicate" },
-        "id": ev.id.to_hex(),
-    });
+    let body = dto::PublishResponse {
+        status: if inserted {
+            dto::PublishStatus::Stored
+        } else {
+            dto::PublishStatus::Duplicate
+        },
+        id: ev.id,
+    };
     let status = if inserted {
         StatusCode::CREATED
     } else {
@@ -103,18 +128,31 @@ pub struct ListQuery {
 }
 
 /// Query string parameters for `GET /api/v1/events`.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
 #[serde(deny_unknown_fields)]
 pub struct EventsGetParams {
+    /// Exact collection match.
     pub collection: Option<String>,
+    /// Wildcard collection match (* = zero or more, ? = one char).
     pub collection_glob: Option<String>,
+    /// Comma-separated labels. All supplied labels must be present (AND).
     pub labels: Option<String>,
+    /// ed25519:<64 hex> only.
+    #[param(value_type = OwnerKey, required = false)]
     pub owner: Option<String>,
+    /// Page size, 1..100. Default 20.
+    #[param(minimum = 1, maximum = 100)]
     pub limit: Option<u32>,
+    /// Opaque cursor from next_cursor.
     pub cursor: Option<String>,
+    /// Inclusive lower bound on created_at (unix seconds).
     pub since: Option<Timestamp>,
+    /// Exclusive upper bound on created_at (unix seconds).
     pub until: Option<Timestamp>,
+    /// Inclusive lower bound on expires_at (unix seconds).
     pub expires_since: Option<Timestamp>,
+    /// Exclusive upper bound on expires_at (unix seconds).
     pub expires_until: Option<Timestamp>,
 }
 
@@ -472,6 +510,29 @@ async fn list_inner(n: AppState, p: ListQuery) -> ApiResult<Response> {
     list_fresh(n, p).await
 }
 
+#[utoipa::path(
+    get,
+    path = routes::EVENTS,
+    tag = "events",
+    operation_id = "listEvents",
+    summary = "List live events with ETag caching",
+    description = "Returns live, unexpired envelopes matching query parameters. Supports conditional caching via ETag and If-None-Match.",
+    params(
+        EventsGetParams,
+        ("If-None-Match" = Option<String>, Header, description = "A quoted ETag, the bare value, or `*`. A match returns 304."),
+    ),
+    responses(
+        (status = 200, description = "One page of matching envelopes.", body = dto::EventList,
+            headers(
+                ("ETag" = String, description = "Cache validator for this page."),
+                ("Cache-Control" = String, description = "Always `public, no-cache`."),
+            )),
+        (status = 304, description = "Not Modified. Cached response is still fresh.",
+            headers(("ETag" = String, description = "Cache validator for this page."))),
+        (status = 400, description = "Invalid label, owner, cursor, or query parameters (`bad_label`, `bad_owner`, `bad_json`).", body = crate::error::ErrorBody),
+        (status = 500, description = "Storage failure (`internal`).", body = crate::error::ErrorBody),
+    ),
+)]
 pub async fn list_get(
     State(n): State<AppState>,
     headers: HeaderMap,
@@ -508,16 +569,26 @@ pub struct CountQuery {
 }
 
 /// Query string parameters for `GET /api/v1/events/count`.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
 #[serde(deny_unknown_fields)]
 pub struct EventsCountGetParams {
+    /// Exact collection match.
     pub collection: Option<String>,
+    /// Wildcard collection match (* = zero or more, ? = one char).
     pub collection_glob: Option<String>,
+    /// Comma-separated labels. All supplied labels must be present (AND).
     pub labels: Option<String>,
+    /// ed25519:<64 hex> only.
+    #[param(value_type = OwnerKey, required = false)]
     pub owner: Option<String>,
+    /// Inclusive lower bound on created_at (unix seconds).
     pub since: Option<Timestamp>,
+    /// Exclusive upper bound on created_at (unix seconds).
     pub until: Option<Timestamp>,
+    /// Inclusive lower bound on expires_at (unix seconds).
     pub expires_since: Option<Timestamp>,
+    /// Exclusive upper bound on expires_at (unix seconds).
     pub expires_until: Option<Timestamp>,
 }
 
@@ -560,6 +631,20 @@ impl TryFrom<EventsCountGetParams> for CountQuery {
     }
 }
 
+#[utoipa::path(
+    get,
+    path = routes::EVENTS_COUNT,
+    tag = "events",
+    operation_id = "countEventsGet",
+    summary = "Count live events via query parameters",
+    description = "Counts live, unexpired envelopes matching query parameters. Returns an uncached fresh count.",
+    params(EventsCountGetParams),
+    responses(
+        (status = 200, description = "Number of matching live events.", body = dto::EventCount),
+        (status = 400, description = "Invalid label, owner, or query parameters (`bad_label`, `bad_owner`, `bad_json`).", body = crate::error::ErrorBody),
+        (status = 500, description = "Storage failure (`internal`).", body = crate::error::ErrorBody),
+    ),
+)]
 pub async fn count_get(
     State(n): State<AppState>,
     params: Result<
@@ -668,7 +753,7 @@ async fn count_inner(n: AppState, p: CountQuery) -> ApiResult<Response> {
         n.db.read(move |c: &Connection| events::run_count(c, &pred, &binds))
             .await
             .map_err(ApiError::from)?;
-    Ok(Json(json!({ "count": count })).into_response())
+    Ok(Json(dto::EventCount { count }).into_response())
 }
 
 // ---------------------------------------------------------------------------
@@ -693,6 +778,28 @@ fn etag_headers(id_hex: &str) -> (header::HeaderValue, header::HeaderValue) {
     (etag, header::HeaderValue::from_static("application/json"))
 }
 
+#[utoipa::path(
+    get,
+    path = routes::EVENT_BY_ID,
+    tag = "events",
+    operation_id = "getEvent",
+    summary = "Fetch one stored envelope",
+    description = "Returns the exact stored canonical envelope. Invalid, unknown, and expired ids all return 404.",
+    params(
+        ("id" = EventId, Path, description = "64-hex event id."),
+        ("If-None-Match" = Option<String>, Header, description = "A quoted ETag, the bare value, or `*`. A match returns 304."),
+    ),
+    responses(
+        (status = 200, description = "The stored canonical envelope.", body = dto::EventEnvelope,
+            headers(
+                ("ETag" = String, description = "Quoted event id."),
+                ("X-Content-Type-Options" = String, description = "Always `nosniff`."),
+            )),
+        (status = 304, description = "The client's ETag matches; no body.",
+            headers(("ETag" = String, description = "Quoted event id."))),
+        (status = 404, description = "Invalid, unknown, or expired event id (`not_found`).", body = crate::error::ErrorBody),
+    ),
+)]
 pub async fn get_one(
     State(n): State<AppState>,
     headers: HeaderMap,
@@ -736,6 +843,19 @@ async fn get_one_inner(n: AppState, headers: HeaderMap, id: String) -> ApiResult
     Ok(resp)
 }
 
+#[utoipa::path(
+    get,
+    path = routes::EVENT_SIZE,
+    tag = "events",
+    operation_id = "getEventSize",
+    summary = "Event size metadata",
+    description = "The stored envelope size plus the sizes of the live blobs named in `blobs`. Dangling and repeated references add nothing.",
+    params(("id" = EventId, Path, description = "64-hex event id.")),
+    responses(
+        (status = 200, description = "Envelope and total attached size.", body = dto::EventSize),
+        (status = 404, description = "Invalid, unknown, or expired event id (`not_found`).", body = crate::error::ErrorBody),
+    ),
+)]
 pub async fn size(State(n): State<AppState>, Path(id): Path<String>) -> Response {
     run(size_inner(n, id).await)
 }
@@ -758,11 +878,11 @@ async fn size_inner(n: AppState, id: String) -> ApiResult<Response> {
         n.db.read(move |c: &Connection| queries::attached_blob_bytes(c, &idb))
             .await
             .map_err(|e| ApiError::internal(format!("blob size lookup: {e}")))?;
-    let body = json!({
-        "id": row.id.to_hex(),
-        "envelope_size": row.size,
-        "total_size": row.size.saturating_add(attachment_bytes),
-    });
+    let body = dto::EventSize {
+        id: row.id,
+        envelope_size: row.size,
+        total_size: row.size.saturating_add(attachment_bytes),
+    };
     Ok(Json(body).into_response())
 }
 

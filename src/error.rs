@@ -1,6 +1,15 @@
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use serde_json::json;
+
+/// Every failure route answers with the same JSON envelope:
+/// `{"error": "<human-readable>", "code": "<machine-readable>"}`.
+#[derive(Debug, serde::Serialize, utoipa::ToSchema)]
+pub struct ErrorBody {
+    /// Human-readable message.
+    pub error: String,
+    /// Stable machine-readable code, such as `not_found` or `at_watermark`.
+    pub code: String,
+}
 
 /// Every failure route answers with the same JSON envelope:
 /// `{"error": "<human-readable>", "code": "<machine-readable>"}`.
@@ -124,7 +133,10 @@ impl ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let body = json!({ "error": self.message, "code": self.code });
+        let body = ErrorBody {
+            error: self.message,
+            code: self.code.to_string(),
+        };
         (self.status, axum::Json(body)).into_response()
     }
 }

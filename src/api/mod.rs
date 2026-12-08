@@ -1,5 +1,6 @@
 pub mod blob_get;
 pub mod blobs_api;
+pub mod dto;
 pub mod events;
 pub mod misc;
 pub mod openapi;

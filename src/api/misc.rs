@@ -2,9 +2,11 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{StatusCode, header};
 use axum::response::IntoResponse;
+#[cfg(test)]
 use serde_json::json;
 
 use super::AppState;
+use super::dto;
 use super::routes;
 use crate::db::{MAX_TTL_SECONDS, MIN_TTL_SECONDS};
 use crate::store::reaper;
@@ -135,67 +137,95 @@ pub async fn ui_asset(
 }
 
 /// `GET /api/v1/` — JSON route index for API clients.
-pub async fn api_index(State(n): State<AppState>) -> Json<serde_json::Value> {
+///
+/// The server URL is `/api/v1`, so this route is documented as `/`.
+#[utoipa::path(
+    get,
+    path = "/",
+    tag = "meta",
+    operation_id = "getApiIndex",
+    summary = "JSON route index",
+    description = "Lists the public routes with a short description, plus this node's identity and API version.",
+    responses(
+        (status = 200, description = "The route index.", body = dto::ApiIndex),
+    ),
+)]
+pub async fn api_index(State(n): State<AppState>) -> Json<dto::ApiIndex> {
     Json(index_json(&n))
 }
 
-fn index_json(n: &AppState) -> serde_json::Value {
-    let mut endpoints = serde_json::Map::new();
-    endpoints.insert(endpoint("GET", routes::HEALTH), json!("liveness probe"));
+fn index_json(n: &AppState) -> dto::ApiIndex {
+    let mut endpoints = std::collections::BTreeMap::new();
+    endpoints.insert(
+        endpoint("GET", routes::HEALTH),
+        "liveness probe".to_string(),
+    );
     endpoints.insert(
         endpoint("GET", routes::NODE),
-        json!("node identity, public key, runtime stats, storage, and peer health"),
+        "node identity, public key, runtime stats, storage, and peer health".to_string(),
     );
     endpoints.insert(
         endpoint("GET", routes::OPENAPI),
-        json!("OpenAPI 3.1 description of this API"),
+        "OpenAPI 3.1 description of this API".to_string(),
     );
     endpoints.insert(
         endpoint("POST", routes::EVENTS),
-        json!("publish a signed envelope (application/json)"),
+        "publish a signed envelope (application/json)".to_string(),
     );
     endpoints.insert(
         endpoint("GET", routes::EVENTS),
-        json!("list live events (query params, ETag / If-None-Match caching)"),
+        "list live events (query params, ETag / If-None-Match caching)".to_string(),
     );
     endpoints.insert(
         endpoint("GET", routes::EVENTS_COUNT),
-        json!("count live events matching query parameters"),
+        "count live events matching query parameters".to_string(),
     );
     endpoints.insert(
         endpoint("GET", routes::EVENT_BY_ID),
-        json!("fetch one (ETag / If-None-Match)"),
+        "fetch one (ETag / If-None-Match)".to_string(),
     );
     endpoints.insert(
         endpoint("GET", routes::EVENT_SIZE),
-        json!("envelope size + attached blob bytes"),
+        "envelope size + attached blob bytes".to_string(),
     );
     endpoints.insert(
         endpoint("PUT", routes::BLOBS),
-        json!("raw blob upload; identity is the sha256 of the body"),
+        "raw blob upload; identity is the sha256 of the body".to_string(),
     );
     endpoints.insert(
         endpoint("GET", routes::BLOB_BY_HASH),
-        json!("download a blob (Range / ETag)"),
+        "download a blob (Range / ETag)".to_string(),
     );
     endpoints.insert(
         endpoint("HEAD", routes::BLOB_BY_HASH),
-        json!("blob metadata"),
+        "blob metadata".to_string(),
     );
 
-    json!({
-        "service": "rabta",
-        "version": env!("CARGO_PKG_VERSION"),
-        "api_version": routes::API_VERSION,
-        "base_path": routes::PREFIX,
-        "description": "shared data relay for local-first apps with signed events, peer sync, and client-encrypted blobs",
-        "node_id": n.identity.node_id_hex(),
-        "public_key": n.identity.public_key_string(),
-        "routes": endpoints,
-    })
+    dto::ApiIndex {
+        service: "rabta".to_string(),
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        api_version: routes::API_VERSION.to_string(),
+        base_path: routes::PREFIX.to_string(),
+        description: "shared data relay for local-first apps with signed events, peer sync, and client-encrypted blobs".to_string(),
+        node_id: n.identity.node_id_hex(),
+        public_key: n.identity.public_key_string(),
+        routes: endpoints,
+    }
 }
 
 /// `GET /api/v1/health` — liveness probe.
+#[utoipa::path(
+    get,
+    path = routes::HEALTH,
+    tag = "ops",
+    operation_id = "getHealth",
+    summary = "Liveness probe",
+    description = "Returns 200 when the process and embedded SQLite are usable.",
+    responses(
+        (status = 200, description = "The node is alive.", body = dto::HealthResponse),
+        (status = 500, description = "The embedded SQLite probe failed; the node is not usable.", body = dto::HealthError),
+    ),
+)]
 pub async fn health(State(n): State<AppState>) -> impl IntoResponse {
     let counts =
         n.db.read(|c: &rusqlite::Connection| -> rusqlite::Result<(i64, i64)> {
@@ -211,25 +241,38 @@ pub async fn health(State(n): State<AppState>) -> impl IntoResponse {
             tracing::warn!(error = %e, "health count query failed");
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({"status": "error"})),
+                Json(dto::HealthError {
+                    status: dto::HealthStatus::Error,
+                }),
             )
                 .into_response();
         }
     };
     (
         StatusCode::OK,
-        Json(json!({
-            "status": "ok",
-            "node_id": n.identity.node_id_hex(),
-            "live_events": live_events,
-            "live_blobs": live_blobs,
-        })),
+        Json(dto::HealthResponse {
+            status: dto::HealthStatus::Ok,
+            node_id: n.identity.node_id_hex(),
+            live_events,
+            live_blobs,
+        }),
     )
         .into_response()
 }
 
 /// `GET /api/v1/node` — unified node identity, runtime telemetry, storage, and peer health.
-pub async fn node(State(n): State<AppState>) -> Json<serde_json::Value> {
+#[utoipa::path(
+    get,
+    path = routes::NODE,
+    tag = "ops",
+    operation_id = "getNodeIdentity",
+    summary = "This node's identity",
+    description = "Ed25519 identity for identification and multi-node operations, generated fresh at boot. Identification only: it is not an authorization key, and events remain owner-signed. The same id appears in `GET /api/v1/`, `GET /api/v1/health`, and the `X-Rabta-Node-Id` response header.",
+    responses(
+        (status = 200, description = "The node identity and runtime snapshot.", body = dto::NodeIdentity),
+    ),
+)]
+pub async fn node(State(n): State<AppState>) -> Json<dto::NodeIdentity> {
     let cfg = n.cfg.clone();
     let now = reaper::now();
     let cfg_stats = cfg.clone();
@@ -276,20 +319,20 @@ pub async fn node(State(n): State<AppState>) -> Json<serde_json::Value> {
                 let max = r.get::<_, Option<f64>>(5)?;
                 let updated_at = r.get::<_, Option<i64>>(6)?;
                 let battery = match (remaining, max, updated_at) {
-                    (Some(remaining), Some(max), Some(updated_at)) => json!({
-                        "remaining": remaining,
-                        "max": max,
-                        "updated_at": updated_at,
+                    (Some(remaining), Some(max), Some(updated_at)) => Some(dto::StatsPeerBattery {
+                        remaining,
+                        max,
+                        updated_at,
                     }),
-                    _ => serde_json::Value::Null,
+                    _ => None,
                 };
-                Ok(json!({
-                    "url": r.get::<_, String>(0)?,
-                    "last_success_at": r.get::<_, Option<i64>>(1)?,
-                    "last_error": r.get::<_, Option<String>>(2)?,
-                    "last_error_at": r.get::<_, Option<i64>>(3)?,
-                    "battery": battery,
-                }))
+                Ok(dto::StatsPeer {
+                    url: r.get::<_, String>(0)?,
+                    last_success_at: r.get::<_, Option<i64>>(1)?,
+                    last_error: r.get::<_, Option<String>>(2)?,
+                    last_error_at: r.get::<_, Option<i64>>(3)?,
+                    battery,
+                })
             }) {
                 items = rows.filter_map(|row| row.ok()).collect();
             }
@@ -312,12 +355,17 @@ pub async fn node(State(n): State<AppState>) -> Json<serde_json::Value> {
                     let regen = cfg_stats.battery_regen_per_sec;
                     let remaining = (stored + elapsed * regen).min(SYNC_BATTERY_MAX);
                     let tier = Tier::current(remaining, Tier::from_db(tier_db));
-                    json!({
-                        "remaining": remaining,
-                        "max": SYNC_BATTERY_MAX,
-                        "regen_per_sec": cfg_stats.battery_regen_per_sec,
-                        "mode": tier.as_str(),
-                    })
+                    let mode = match tier {
+                        Tier::ReadWrite => dto::BatteryMode::Readwrite,
+                        Tier::SyncDisabled => dto::BatteryMode::SyncDisabled,
+                        Tier::ReadOnly => dto::BatteryMode::ReadOnly,
+                    };
+                    dto::StatsLocalBattery {
+                        remaining,
+                        max: SYNC_BATTERY_MAX,
+                        regen_per_sec: cfg_stats.battery_regen_per_sec,
+                        mode,
+                    }
                 });
 
             (
@@ -341,95 +389,101 @@ pub async fn node(State(n): State<AppState>) -> Json<serde_json::Value> {
     let last_sweep = reaper::last_sweep_at();
     let uptime_s = now.saturating_sub(n.started_at);
 
-    Json(json!({
-        "node_id": n.identity.node_id_hex(),
-        "public_key": n.identity.public_key_string(),
-        "algorithm": "ed25519",
-        "source": n.identity.source.as_str(),
-        "sync": n.cfg.sync_nodes.clone(),
-        "donate": n.cfg.bitcoin,
-        "started_at": n.started_at,
-        "uptime_s": uptime_s,
-        "version": env!("CARGO_PKG_VERSION"),
-        "api_version": routes::API_VERSION,
-        "events": {
-            "live": events,
-            "bytes": event_bytes,
+    Json(dto::NodeIdentity {
+        node_id: n.identity.node_id_hex(),
+        public_key: n.identity.public_key_string(),
+        algorithm: "ed25519".to_string(),
+        source: n.identity.source.as_str().to_string(),
+        sync: n.cfg.sync_nodes.clone(),
+        donate: n.cfg.bitcoin.clone(),
+        started_at: n.started_at,
+        uptime_s,
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        api_version: routes::API_VERSION.to_string(),
+        events: dto::StatsEvents {
+            live: events,
+            bytes: event_bytes,
         },
-        "limits": {
-            "min_ttl_s": MIN_TTL_SECONDS,
-            "max_ttl_s": MAX_TTL_SECONDS,
-            "battery": {
-                "event_cost": EVENT_COST,
-                "blob_cost": BLOB_COST,
-                "push_multiplier": PUSH_MULTIPLIER,
-                "regen_per_sec": n.cfg.battery_regen_per_sec,
-                "sync_floor": SYNC_FLOOR,
-                "read_only_floor": READONLY_FLOOR,
+        limits: dto::StatsLimits {
+            min_ttl_s: MIN_TTL_SECONDS,
+            max_ttl_s: MAX_TTL_SECONDS,
+            battery: dto::StatsBatteryLimits {
+                event_cost: EVENT_COST,
+                blob_cost: BLOB_COST,
+                push_multiplier: PUSH_MULTIPLIER,
+                regen_per_sec: n.cfg.battery_regen_per_sec,
+                sync_floor: SYNC_FLOOR,
+                read_only_floor: READONLY_FLOOR,
             },
         },
-        "blobs": {
-            "live": blobs,
-            "bytes": blob_bytes,
-            "claimed_bytes": claimed_bytes,
-            "unclaimed": unclaimed_count,
-            "unclaimed_bytes": blob_bytes.saturating_sub(claimed_bytes),
-            "unclaimed_limit_bytes": cfg.unclaimed_limit_bytes,
-            "unclaimed_max_blobs": cfg.max_unclaimed_blobs,
-            "max_single_bytes": cfg.max_single_blob,
+        blobs: dto::StatsBlobs {
+            live: blobs,
+            bytes: blob_bytes,
+            claimed_bytes,
+            unclaimed: unclaimed_count,
+            unclaimed_bytes: blob_bytes.saturating_sub(claimed_bytes),
+            unclaimed_limit_bytes: cfg.unclaimed_limit_bytes,
+            unclaimed_max_blobs: cfg.max_unclaimed_blobs,
+            max_single_bytes: cfg.max_single_blob,
         },
-        "storage": {
-            "store_bytes": cfg.store,
-            "target_bytes": cfg.target_bytes(),
-            "used_bytes": event_bytes.saturating_add(claimed_bytes),
-            "configured_bytes": cfg.store_configured,
-            "clamped_to_free": cfg.storage_clamped,
-            "free_bytes": free,
-            "data_dir": cfg.data_dir.to_string_lossy(),
-            "policy_rules": cfg.policy.rule_count(),
-            "policy_event_bytes": policy_events,
-            "policy_blob_bytes": policy_blobs,
+        storage: dto::StatsStorage {
+            store_bytes: cfg.store,
+            target_bytes: cfg.target_bytes(),
+            used_bytes: event_bytes.saturating_add(claimed_bytes),
+            configured_bytes: cfg.store_configured,
+            clamped_to_free: cfg.storage_clamped,
+            free_bytes: free,
+            data_dir: cfg.data_dir.to_string_lossy().into_owned(),
+            policy_rules: cfg.policy.rule_count(),
+            policy_event_bytes: policy_events,
+            policy_blob_bytes: policy_blobs,
         },
-        "reaper": {
-            "interval_s": reaper::REAPER_INTERVAL.as_secs(),
-            "last_sweep_at": if last_sweep > 0 { json!(last_sweep) } else { json!(null) },
+        reaper: dto::StatsReaper {
+            interval_s: reaper::REAPER_INTERVAL.as_secs(),
+            last_sweep_at: (last_sweep > 0).then_some(last_sweep),
         },
-        "eviction": {
-            "events_evicted": idx.events_evicted.load(std::sync::atomic::Ordering::Relaxed),
-            "blobs_evicted": idx.blobs_evicted.load(std::sync::atomic::Ordering::Relaxed),
-            "bytes_reclaimed": idx.bytes_reclaimed.load(std::sync::atomic::Ordering::Relaxed),
-            "unclaimed_blobs_evicted": idx
+        eviction: dto::StatsEviction {
+            events_evicted: idx
+                .events_evicted
+                .load(std::sync::atomic::Ordering::Relaxed),
+            blobs_evicted: idx.blobs_evicted.load(std::sync::atomic::Ordering::Relaxed),
+            bytes_reclaimed: idx
+                .bytes_reclaimed
+                .load(std::sync::atomic::Ordering::Relaxed),
+            unclaimed_blobs_evicted: idx
                 .unclaimed_blobs_evicted
                 .load(std::sync::atomic::Ordering::Relaxed),
-            "unclaimed_bytes_reclaimed": idx
+            unclaimed_bytes_reclaimed: idx
                 .unclaimed_bytes_reclaimed
                 .load(std::sync::atomic::Ordering::Relaxed),
-            "candidates": {
-                "events": eviction.candidates,
-                "envelope_bytes": eviction.envelope_bytes,
-                "blob_bytes": eviction.blob_bytes,
-                "reclaimable_bytes": eviction.reclaimable_bytes(),
-                "largest_event": eviction.largest_event.as_ref().map(|event| json!({
-                    "id": event.id,
-                    "collection": event.collection,
-                    "envelope_bytes": event.envelope_bytes,
-                    "blob_bytes": event.blob_bytes,
-                    "reclaimable_bytes": event.reclaimable_bytes,
-                    "created_at": event.created_at,
-                    "expires_at": event.expires_at,
-                    "ttl_hours": event.ttl_hours,
-                    "weight": event.weight,
-                })),
+            candidates: dto::StatsEvictionCandidates {
+                events: eviction.candidates,
+                envelope_bytes: eviction.envelope_bytes,
+                blob_bytes: eviction.blob_bytes,
+                reclaimable_bytes: eviction.reclaimable_bytes(),
+                largest_event: eviction.largest_event.as_ref().map(|event| {
+                    dto::StatsLargestEvent {
+                        id: event.id,
+                        collection: event.collection.clone(),
+                        envelope_bytes: event.envelope_bytes,
+                        blob_bytes: event.blob_bytes,
+                        reclaimable_bytes: event.reclaimable_bytes,
+                        created_at: event.created_at,
+                        expires_at: event.expires_at,
+                        ttl_hours: event.ttl_hours,
+                        weight: event.weight,
+                    }
+                }),
             },
         },
-        "upload": {
-            "inflight_bytes": n.uploads.inflight_bytes(),
+        upload: dto::StatsUpload {
+            inflight_bytes: n.uploads.inflight_bytes(),
         },
-        "peers": {
-            "local_battery": local_battery,
-            "items": peer_items,
+        peers: dto::StatsPeers {
+            local_battery,
+            items: peer_items,
         },
-    }))
+    })
 }
 
 /// Add `X-Rabta-Node-Id` to every response, including errors and 404s.
@@ -473,6 +527,7 @@ mod tests {
         let identity = crate::identity::NodeIdentity::generate();
         let n = crate::api::Node::new(cfg, crate::db::Db::open(&dir), identity);
         let Json(body) = node(State(n.clone())).await;
+        let body = serde_json::to_value(&body).unwrap();
         assert_eq!(body["node_id"], n.identity.node_id_hex());
         assert_eq!(body["public_key"], n.identity.public_key_string());
         assert_eq!(body["algorithm"], "ed25519");
@@ -487,12 +542,11 @@ mod tests {
         // Unified telemetry blocks are now present in /node
         assert!(body["events"]["live"].is_number());
         assert!(body["storage"]["store_bytes"].is_number());
-        assert!(body["storage"]["budget_bytes"].is_null());
+        assert!(body["storage"]["configured_bytes"].is_number());
         assert!(body["limits"]["min_ttl_s"].is_number());
         assert!(body["eviction"]["candidates"]["largest_event"].is_null());
-        assert!(
-            body["peers"]["local_battery"].is_null() || body["peers"]["local_battery"].is_object()
-        );
+        assert!(body["peers"]["local_battery"].is_null());
+        assert_eq!(body["peers"]["items"], json!([]));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -504,6 +558,7 @@ mod tests {
         let identity = crate::identity::NodeIdentity::generate();
         let n = crate::api::Node::new(cfg, crate::db::Db::open(&dir), identity);
         let Json(body) = node(State(n.clone())).await;
+        let body = serde_json::to_value(&body).unwrap();
         assert_eq!(body["donate"], "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -620,13 +675,11 @@ mod tests {
         );
 
         let Json(body) = api_index(State(n.clone())).await;
-        assert_eq!(body["service"], "rabta");
-        assert!(body["routes"].get("GET /api/v1/health").is_some());
+        assert_eq!(body.service, "rabta");
+        assert!(body.routes.contains_key("GET /api/v1/health"));
         // The peer protocol is internal: the public route index must not list it.
         assert!(
-            body["routes"]
-                .as_object()
-                .is_some_and(|routes| routes.keys().all(|k| !k.contains("/sync"))),
+            body.routes.keys().all(|k| !k.contains("/sync")),
             "the route index must not advertise the internal sync endpoint"
         );
         let _ = std::fs::remove_dir_all(&dir);
