@@ -2,6 +2,7 @@ use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 
 use crate::store::events::live_clause;
+use crate::types::EventId;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RangeSummary {
@@ -46,10 +47,8 @@ pub fn compute_range_summary(
 
     while let Some(r) = rows.next()? {
         let raw: Vec<u8> = r.get(0)?;
-        if raw.len() == 32 {
-            let mut id = [0u8; 32];
-            id.copy_from_slice(&raw);
-            let fold = xor_fold_8(&id);
+        if let Some(id) = EventId::from_slice(&raw) {
+            let fold = xor_fold_8(id.as_bytes());
             for i in 0..8 {
                 digest[i] ^= fold[i];
             }
@@ -72,7 +71,7 @@ pub fn fetch_event_ids_in_range(
     start: i64,
     end: i64,
     limit: usize,
-) -> rusqlite::Result<Vec<[u8; 32]>> {
+) -> rusqlite::Result<Vec<EventId>> {
     let sql = format!(
         "SELECT id FROM events WHERE {} AND created_at >= ?2 AND created_at < ?3 AND {RECONCILE_VISIBLE} ORDER BY created_at ASC, id ASC LIMIT ?4",
         live_clause(1)
@@ -80,11 +79,9 @@ pub fn fetch_event_ids_in_range(
     let mut stmt = c.prepare(&sql)?;
     let rows = stmt.query_map(params![now, start, end, limit as i64], |r| {
         let raw: Vec<u8> = r.get(0)?;
-        let mut id = [0u8; 32];
-        if raw.len() == 32 {
-            id.copy_from_slice(&raw);
-        }
-        Ok(id)
+        // Malformed rows have always folded to the zero id here rather than
+        // failing the whole reconciliation; keep that defensive behavior.
+        Ok(EventId::from_slice(&raw).unwrap_or_else(|| EventId::new([0u8; 32])))
     })?;
 
     let mut ids = Vec::new();
@@ -127,7 +124,7 @@ pub fn fetch_events_in_range(
 pub fn fetch_events_by_ids(
     c: &Connection,
     now: i64,
-    ids: &[[u8; 32]],
+    ids: &[EventId],
 ) -> rusqlite::Result<Vec<serde_json::Value>> {
     let mut events = Vec::with_capacity(ids.len());
     let sql = format!(
@@ -136,7 +133,7 @@ pub fn fetch_events_by_ids(
     );
     let mut stmt = c.prepare(&sql)?;
     for id in ids {
-        if let Ok(raw) = stmt.query_row(params![now, &id[..]], |r| r.get::<_, Vec<u8>>(0))
+        if let Ok(raw) = stmt.query_row(params![now, id], |r| r.get::<_, Vec<u8>>(0))
             && let Ok(v) = serde_json::from_slice::<serde_json::Value>(&raw)
         {
             events.push(v);
@@ -279,7 +276,7 @@ pub struct RangeDiffResult {
     /// Full events local peer has that initiator is missing (peer serves these to initiator)
     pub pull_events: Vec<serde_json::Value>,
     /// Event IDs local peer has in divergent small ranges (so initiator knows what peer has)
-    pub known_ids: Vec<String>,
+    pub known_ids: Vec<EventId>,
     /// Divergent small ranges (start, end)
     pub divergent_ranges: Vec<(i64, i64)>,
     /// Ranges that need further bisection
@@ -308,9 +305,7 @@ pub fn reconcile_ranges(
         if local.count <= 64 && remote.count <= 64 {
             result.divergent_ranges.push((remote.start, remote.end));
             let local_ids = fetch_event_ids_in_range(c, now, remote.start, remote.end, 100)?;
-            for id in &local_ids {
-                result.known_ids.push(hex::encode(id));
-            }
+            result.known_ids.extend(local_ids.iter().copied());
 
             if !local_ids.is_empty() && result.pull_events.len() < max_pull {
                 let to_fetch = (max_pull - result.pull_events.len()).min(local_ids.len());
@@ -403,7 +398,7 @@ mod tests {
         let diff_missing = reconcile_ranges(&c, 0, &[remote_empty], 10).unwrap();
         assert_eq!(diff_missing.pull_events.len(), 1);
         assert_eq!(diff_missing.known_ids.len(), 1);
-        assert_eq!(diff_missing.known_ids[0], hex::encode(id));
+        assert_eq!(diff_missing.known_ids[0], EventId::new(id));
     }
 
     #[test]
@@ -434,9 +429,13 @@ mod tests {
         assert_eq!(summary.count, 1, "expired row counted in range digest");
 
         let ids = fetch_event_ids_in_range(&c, now, 0, i64::MAX, 100).unwrap();
-        assert_eq!(ids, vec![[1u8; 32]], "expired id offered to the peer");
+        assert_eq!(
+            ids,
+            vec![EventId::new([1u8; 32])],
+            "expired id offered to the peer"
+        );
         assert!(
-            fetch_events_by_ids(&c, now, &[[2u8; 32]])
+            fetch_events_by_ids(&c, now, &[EventId::new([2u8; 32])])
                 .unwrap()
                 .is_empty(),
             "expired event served to the peer"
@@ -469,7 +468,7 @@ mod tests {
         assert_eq!(summary.count, 1);
         assert_ne!(summary.digest, "0000000000000000");
 
-        let by_ids = fetch_events_by_ids(&c, 1000, &[id]).unwrap();
+        let by_ids = fetch_events_by_ids(&c, 1000, &[EventId::new(id)]).unwrap();
         assert_eq!(by_ids.len(), 1);
 
         let remote_empty = RangeSummary {

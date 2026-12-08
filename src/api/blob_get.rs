@@ -7,19 +7,9 @@ use super::AppState;
 use super::events::run;
 use crate::error::{ApiError, ApiResult};
 use crate::store::blobs;
+use crate::types::BlobHash;
 
 type Connection = rusqlite::Connection;
-
-fn parse_hash(s: &str) -> ApiResult<[u8; 32]> {
-    if s.len() != 64 {
-        return Err(ApiError::not_found("not a valid blob hash"));
-    }
-    let mut h = [0u8; 32];
-    if hex::decode_to_slice(s, &mut h).is_err() {
-        return Err(ApiError::not_found("not a valid blob hash"));
-    }
-    Ok(h)
-}
 
 const BLOB_CACHE_CONTROL: &str = "public, max-age=3600";
 
@@ -29,14 +19,14 @@ const BLOB_CACHE_CONTROL: &str = "public, max-age=3600";
 /// 64x for one buffer per in-flight response (100 concurrent streams = 25 MiB).
 const BLOB_STREAM_CHUNK: usize = 256 * 1024;
 
-async fn get_row(n: &AppState, hash: &[u8; 32], now: i64) -> ApiResult<Option<(i64, i64)>> {
+async fn get_row(n: &AppState, hash: &BlobHash, now: i64) -> ApiResult<Option<(i64, i64)>> {
     let h = *hash;
     let row =
         n.db.read(move |c: &Connection| {
             c.query_row(
                 "SELECT size, last_access_at FROM blobs
                  WHERE hash = ?1 AND expires_at > ?2",
-                rusqlite::params![&h, now],
+                rusqlite::params![h, now],
                 |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
             )
             .ok()
@@ -75,7 +65,7 @@ fn etag_matches(im: &str, etag: &str) -> bool {
 /// hot blob costs at most one writer transaction per `BLOB_REFRESH_SECONDS`.
 /// Best effort: the touch is queued and dropped when the queue is full, so a
 /// read never waits on the writer.
-fn record_read(n: &AppState, hash: [u8; 32], last_access_at: i64, now: i64) {
+fn record_read(n: &AppState, hash: BlobHash, last_access_at: i64, now: i64) {
     if now.saturating_sub(last_access_at) < crate::db::BLOB_REFRESH_SECONDS {
         return;
     }
@@ -104,8 +94,9 @@ async fn get_inner(
     hash_hex: String,
     head: bool,
 ) -> ApiResult<Response> {
-    let hash = parse_hash(&hash_hex)?;
-    let hash_hex = hex::encode(hash);
+    let hash = BlobHash::from_hex_lenient(&hash_hex)
+        .map_err(|_| ApiError::not_found("not a valid blob hash"))?;
+    let hash_hex = hash.to_hex();
     let now = crate::store::reaper::now();
 
     if let Some((size, last_access_at)) = get_row(&n, &hash, now).await? {
@@ -117,7 +108,7 @@ async fn get_inner(
 
 async fn local_response(
     n: &AppState,
-    hash: [u8; 32],
+    hash: BlobHash,
     hash_hex: &str,
     row_size: i64,
     last_access_at: i64,

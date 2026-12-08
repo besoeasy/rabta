@@ -7,6 +7,7 @@ use sha2::{Digest, Sha256};
 
 use crate::error::{ApiError, ApiResult};
 use crate::identity::NodeIdentity;
+use crate::types::OwnerKey;
 
 pub const TIMESTAMP_TOLERANCE_SECS: i64 = 60;
 
@@ -18,7 +19,7 @@ pub fn build_signature_string(timestamp: i64, nonce: &str, body_hash_hex: &str) 
 }
 
 pub struct AuthenticatedPeer {
-    pub peer_key_hex: String,
+    pub peer_key: OwnerKey,
 }
 
 /// Verify request headers, Ed25519 signature, timestamp drift, and nonce freshness.
@@ -43,13 +44,7 @@ pub fn verify_sync_request(
         .and_then(|v| v.to_str().ok())
         .ok_or_else(fail)?;
 
-    let peer_key_hex = node_header.strip_prefix("ed25519:").ok_or_else(fail)?;
-
-    if peer_key_hex.len() != 64 {
-        return Err(fail());
-    }
-    let peer_key_bytes = hex::decode(peer_key_hex).map_err(|_| fail())?;
-    let peer_key: [u8; 32] = peer_key_bytes.try_into().map_err(|_| fail())?;
+    let peer_key: OwnerKey = node_header.parse().map_err(|_| fail())?;
 
     let timestamp_str = headers
         .get("x-rabta-timestamp")
@@ -90,7 +85,7 @@ pub fn verify_sync_request(
     let body_hash_hex = hex::encode(body_hash);
     let sig_input = build_signature_string(timestamp, nonce_str, &body_hash_hex);
 
-    let vk = VerifyingKey::from_bytes(&peer_key).map_err(|_| fail())?;
+    let vk = VerifyingKey::from_bytes(peer_key.as_bytes()).map_err(|_| fail())?;
 
     vk.verify(sig_input.as_bytes(), &sig).map_err(|_| fail())?;
 
@@ -104,7 +99,7 @@ pub fn verify_sync_request(
         .execute(
             "INSERT OR IGNORE INTO sync_nonces (peer_key, nonce, expires_at) VALUES (?1, ?2, ?3)",
             params![
-                &peer_key[..],
+                peer_key,
                 &nonce_bytes[..],
                 // Expire from the signed timestamp, not receipt time: a
                 // request signed at S can first be accepted at S-tolerance,
@@ -120,9 +115,7 @@ pub fn verify_sync_request(
         return Err(ApiError::replay("nonce already seen"));
     }
 
-    Ok(AuthenticatedPeer {
-        peer_key_hex: peer_key_hex.to_lowercase(),
-    })
+    Ok(AuthenticatedPeer { peer_key })
 }
 
 /// Sign an outbound sync request and populate authentication headers.
@@ -202,13 +195,7 @@ mod tests {
         let headers = headers_for(&identity, body);
 
         let peer = verify_sync_request(&c, &headers, body, NOW).unwrap();
-        assert_eq!(
-            peer.peer_key_hex,
-            identity
-                .public_key_string()
-                .strip_prefix("ed25519:")
-                .unwrap()
-        );
+        assert_eq!(peer.peer_key.to_string(), identity.public_key_string());
         assert_eq!(nonce_count(&c), 1);
     }
 

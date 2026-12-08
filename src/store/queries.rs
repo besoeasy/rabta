@@ -1,14 +1,16 @@
 use rusqlite::{Connection, OptionalExtension, params};
 
+use crate::types::{EventId, Timestamp};
+
 /// Raw helpers shared by api handlers: get/count/size — the O(1) reads.
 pub struct EventRow {
-    pub id_hex: String,
+    pub id: EventId,
     pub served: Vec<u8>,
-    pub expires_at: i64,
+    pub expires_at: Timestamp,
     pub size: i64,
 }
 
-pub fn get_event(c: &Connection, id: &[u8; 32]) -> rusqlite::Result<Option<EventRow>> {
+pub fn get_event(c: &Connection, id: &EventId) -> rusqlite::Result<Option<EventRow>> {
     let mut stmt = c.prepare_cached(
         "SELECT rowid, owner, collection, created_at, expires_at, data, size
          FROM events WHERE id = ?1",
@@ -20,7 +22,7 @@ pub fn get_event(c: &Connection, id: &[u8; 32]) -> rusqlite::Result<Option<Event
                 r.get::<_, Vec<u8>>(1)?,
                 r.get::<_, String>(2)?,
                 r.get::<_, i64>(3)?,
-                r.get::<_, i64>(4)?,
+                r.get::<_, Timestamp>(4)?,
                 r.get::<_, Vec<u8>>(5)?,
                 r.get::<_, i64>(6)?,
             ))
@@ -30,7 +32,7 @@ pub fn get_event(c: &Connection, id: &[u8; 32]) -> rusqlite::Result<Option<Event
         return Ok(None);
     };
     Ok(Some(EventRow {
-        id_hex: hex::encode(id),
+        id: *id,
         served: data,
         expires_at,
         size,
@@ -39,7 +41,7 @@ pub fn get_event(c: &Connection, id: &[u8; 32]) -> rusqlite::Result<Option<Event
 
 /// Sum of the live blobs an event references. Dangling or expired blob hashes
 /// contribute nothing, so this is the attachment bytes currently on disk.
-pub fn attached_blob_bytes(c: &Connection, event_id: &[u8; 32]) -> rusqlite::Result<i64> {
+pub fn attached_blob_bytes(c: &Connection, event_id: &EventId) -> rusqlite::Result<i64> {
     let mut stmt = c.prepare_cached(
         "SELECT COALESCE(SUM(b.size), 0)
            FROM blob_refs r
@@ -96,11 +98,14 @@ mod tests {
         }
 
         assert_eq!(
-            attached_blob_bytes(&c, &event_id).unwrap(),
+            attached_blob_bytes(&c, &EventId::new(event_id)).unwrap(),
             350,
             "live attachments were not summed or dangling/expired hashes counted"
         );
-        assert_eq!(attached_blob_bytes(&c, &[9u8; 32]).unwrap(), 0);
+        assert_eq!(
+            attached_blob_bytes(&c, &EventId::new([9u8; 32])).unwrap(),
+            0
+        );
     }
 
     #[test]
@@ -108,11 +113,11 @@ mod tests {
         let c = Connection::open_in_memory().unwrap();
         c.execute_batch(crate::db::SCHEMA).unwrap();
 
-        assert!(get_event(&c, &[1u8; 32]).unwrap().is_none());
+        assert!(get_event(&c, &EventId::new([1u8; 32])).unwrap().is_none());
 
         c.execute_batch("DROP TABLE events").unwrap();
         assert!(
-            get_event(&c, &[1u8; 32]).is_err(),
+            get_event(&c, &EventId::new([1u8; 32])).is_err(),
             "a broken schema must surface as an error, not a missing event"
         );
     }

@@ -131,8 +131,8 @@ pub(crate) async fn stage_body(n: &AppState, mut body: Body) -> ApiResult<Staged
 /// materialize the file. A duplicate refreshes access metadata only; the
 /// response always carries the blob's current deadline.
 pub async fn respond_stored(n: &AppState, staged: Staged) -> ApiResult<Response> {
-    let hash_hex = staged.hash_hex.clone();
     let hash = staged.hash;
+    let hash_hex = hash.to_hex();
     let size = staged.size;
 
     let outcome = blobs::install_staged(&n.db, &n.cfg, staged, crate::sync::battery::BLOB_COST)
@@ -153,7 +153,7 @@ pub async fn respond_stored(n: &AppState, staged: Staged) -> ApiResult<Response>
         n.db.read(move |c: &rusqlite::Connection| {
             c.query_row(
                 "SELECT expires_at FROM blobs WHERE hash = ?1",
-                [&hash[..]],
+                [hash],
                 |r| r.get(0),
             )
             .unwrap_or(0)
@@ -248,7 +248,7 @@ mod tests {
             .await
             .unwrap();
         let expect: [u8; 32] = Sha256::digest(&wrapped).into();
-        assert_eq!(staged.hash, expect);
+        assert_eq!(staged.hash, crate::types::BlobHash::new(expect));
         assert_eq!(staged.size as usize, wrapped.len());
         assert_eq!(std::fs::read(&staged.path).unwrap(), wrapped);
         staged.discard();

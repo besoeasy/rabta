@@ -11,21 +11,21 @@ use rusqlite::OptionalExtension;
 use crate::canon::digest_value;
 use crate::db::{MAX_BLOB_REFS, MAX_ENVELOPE, MAX_TTL_SECONDS, MIN_TTL_SECONDS};
 use crate::error::{ApiError, ApiResult};
+use crate::types::{BlobHash, EventId, OwnerKey, Timestamp};
 
 /// Verified event — Clone so the async write transaction can own a copy.
 #[derive(Clone)]
 pub struct ParsedEvent {
-    /// Claimed `id`, lowercase hex, verified to equal the digest.
-    pub id_hex: String,
-    pub id: [u8; 32],
-    pub owner: [u8; 32],
+    /// Claimed id, verified to equal the digest.
+    pub id: EventId,
+    pub owner: OwnerKey,
     pub collection: String,
-    pub created_at: i64,
-    pub expires_at: i64,
+    pub created_at: Timestamp,
+    pub expires_at: Timestamp,
     pub labels: Vec<String>,
     /// Blob references, in client order; empty means none. Stored in
     /// `blob_refs` so a live event can keep its blobs alive until it expires.
-    pub blobs: Vec<String>,
+    pub blobs: Vec<BlobHash>,
     /// The envelope as we persist and serve it: canonical plus `id` + `sig`.
     pub served_bytes: Vec<u8>,
     pub size: usize,
@@ -33,13 +33,6 @@ pub struct ParsedEvent {
 
 fn is_hex(s: &str) -> bool {
     !s.is_empty() && s.len().is_multiple_of(2) && s.chars().all(|c| c.is_ascii_hexdigit())
-}
-
-/// Blob references are exact lowercase SHA-256 hex, mirroring the blob routes.
-fn is_blob_hash(s: &str) -> bool {
-    s.len() == 64
-        && s.bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 fn valid_collection(s: &str) -> bool {
@@ -76,9 +69,8 @@ pub fn parse_and_verify(body: &[u8], now: i64) -> ApiResult<ParsedEvent> {
 
     // ---- decode fields -------------------------------------------------
     let id_claim = get_str(obj, "id").ok_or_else(|| ApiError::bad_sig("envelope has no id"))?;
-    if !(id_claim.len() == 64 && is_hex(id_claim)) {
-        return Err(ApiError::bad_sig("id must be 64 hex characters"));
-    }
+    let id_claim = EventId::from_hex_lenient(id_claim)
+        .map_err(|_| ApiError::bad_sig("id must be 64 hex characters"))?;
     let sig_hex = get_str(obj, "sig").ok_or_else(|| ApiError::bad_sig("envelope has no sig"))?;
     if !(sig_hex.len() == 128 && is_hex(sig_hex)) {
         return Err(ApiError::bad_sig("sig must be 128 hex characters"));
@@ -86,20 +78,18 @@ pub fn parse_and_verify(body: &[u8], now: i64) -> ApiResult<ParsedEvent> {
 
     let owner_str =
         get_str(obj, "owner").ok_or_else(|| ApiError::bad_sig("envelope has no owner"))?;
-    let Some(owner_hex_part) = owner_str.strip_prefix("ed25519:") else {
-        return Err(ApiError::bad_sig(
-            "owner must be `ed25519:<64-hex pubkey>` (ed25519 is the only algorithm; the prefix is the forward-extension point)",
-        ));
-    };
-    if owner_hex_part.len() != 64 {
-        return Err(ApiError::bad_sig("owner pubkey must be 64 hex characters"));
-    }
-    let mut owner = [0u8; 32];
-    hex::decode_to_slice(owner_hex_part, &mut owner)
-        .map_err(|_| ApiError::bad_sig("owner pubkey must be 64 hex characters"))?;
-    let vk = VerifyingKey::from_bytes(&owner)
+    let owner: OwnerKey = owner_str.parse().map_err(|_| {
+        if owner_str.starts_with("ed25519:") {
+            ApiError::bad_sig("owner pubkey must be 64 hex characters")
+        } else {
+            ApiError::bad_sig(
+                "owner must be `ed25519:<64-hex pubkey>` (ed25519 is the only algorithm; the prefix is the forward-extension point)",
+            )
+        }
+    })?;
+    let vk = VerifyingKey::from_bytes(owner.as_bytes())
         .map_err(|_| ApiError::bad_sig("owner is not a valid ed25519 public key"))?;
-    let owner_canon = format!("ed25519:{}", owner_hex_part.to_ascii_lowercase());
+    let owner_canon = owner.to_string();
 
     let collection = get_str(obj, "collection")
         .filter(|c| valid_collection(c))
@@ -108,10 +98,12 @@ pub fn parse_and_verify(body: &[u8], now: i64) -> ApiResult<ParsedEvent> {
     let created_at = obj
         .get("created_at")
         .and_then(Value::as_i64)
+        .map(Timestamp::new)
         .ok_or_else(|| ApiError::ttl_range("created_at must be an integer (unix seconds)"))?;
     let expires_at = obj
         .get("expires_at")
         .and_then(Value::as_i64)
+        .map(Timestamp::new)
         .ok_or_else(|| ApiError::ttl_range("expires_at must be an integer (unix seconds)"))?;
 
     let data = obj
@@ -155,34 +147,35 @@ pub fn parse_and_verify(body: &[u8], now: i64) -> ApiResult<ParsedEvent> {
             "more than {MAX_BLOB_REFS} blob references"
         )));
     }
-    let mut blobs: Vec<String> = Vec::with_capacity(blobs_raw.len());
+    let mut blobs: Vec<BlobHash> = Vec::with_capacity(blobs_raw.len());
     for item in blobs_raw {
         let Some(s) = item.as_str() else {
             return Err(ApiError::bad_blobs("blobs must be an array of strings"));
         };
-        if !is_blob_hash(s) {
+        let Ok(hash) = s.parse::<BlobHash>() else {
             return Err(ApiError::bad_blobs(format!(
                 "blob reference `{s}` must be 64 lowercase hex characters"
             )));
-        }
-        if blobs.iter().any(|prev| prev == s) {
+        };
+        if blobs.contains(&hash) {
             return Err(ApiError::bad_blobs("blobs contains a duplicate reference"));
         }
-        blobs.push(s.to_string());
+        blobs.push(hash);
     }
 
     // ---- TTL window ----------------------------------------------------
-    if created_at > now {
+    if created_at.get() > now {
         return Err(ApiError::ttl_range(format!(
-            "created_at is in the future ({created_at} > {now})"
+            "created_at is in the future ({} > {now})",
+            created_at.get()
         )));
     }
-    if expires_at <= now {
+    if expires_at.get() <= now {
         return Err(ApiError::ttl_range(
             "expires_at is not in the future (dead on arrival)",
         ));
     }
-    let Some(ttl) = expires_at.checked_sub(created_at) else {
+    let Some(ttl) = expires_at.get().checked_sub(created_at.get()) else {
         return Err(ApiError::ttl_range("ttl is out of range"));
     };
     if ttl <= MIN_TTL_SECONDS {
@@ -199,19 +192,19 @@ pub fn parse_and_verify(body: &[u8], now: i64) -> ApiResult<ParsedEvent> {
     }
 
     // ---- canonical digest + id claim + sig -----------------------------
+    let blob_strings: Vec<String> = blobs.iter().map(|h| h.to_hex()).collect();
     let canon_value = digest_value(
         collection,
-        created_at,
-        expires_at,
+        created_at.get(),
+        expires_at.get(),
         &owner_canon,
         &labels,
         data,
-        &blobs,
+        &blob_strings,
     );
     let canon_bytes = crate::canon::canonical_value(&canon_value);
-    let digest: [u8; 32] = Sha256::digest(&canon_bytes).into();
-    let id_computed = hex::encode(digest);
-    if id_claim.to_ascii_lowercase() != id_computed {
+    let id = EventId::new(Sha256::digest(&canon_bytes).into());
+    if id_claim != id {
         return Err(ApiError::bad_sig(
             "envelope does not hash to its claimed id",
         ));
@@ -219,20 +212,19 @@ pub fn parse_and_verify(body: &[u8], now: i64) -> ApiResult<ParsedEvent> {
     let mut sig_bytes = [0u8; 64];
     hex::decode_to_slice(sig_hex, &mut sig_bytes)
         .map_err(|_| ApiError::bad_sig("sig must be 128 hex characters"))?;
-    verify_sig(digest, sig_bytes, &vk)?;
+    verify_sig(id.into_bytes(), sig_bytes, &vk)?;
 
     // ---- persist-shaped envelope: canonical + (id, sig) ----------------
     let mut served = canon_value;
     if let Value::Object(m) = &mut served {
-        m.insert("id".into(), Value::String(id_computed.clone()));
+        m.insert("id".into(), Value::String(id.to_hex()));
         m.insert("sig".into(), Value::String(sig_hex.to_ascii_lowercase()));
     }
     let served_bytes = crate::canon::canonical_value(&served);
     let size = served_bytes.len();
 
     Ok(ParsedEvent {
-        id_hex: id_computed,
-        id: digest,
+        id,
         owner,
         collection: collection.to_string(),
         created_at,
@@ -257,18 +249,14 @@ fn get_str<'a>(obj: &'a serde_json::Map<String, Value>, key: &str) -> Option<&'a
 /// Bytes that a new event would add to the combined budget by claiming
 /// existing blobs. Blobs already claimed by another live event, missing
 /// blobs, and dangling hashes add nothing.
-pub fn new_claim_bytes(c: &rusqlite::Connection, blobs: &[String]) -> rusqlite::Result<i64> {
+pub fn new_claim_bytes(c: &rusqlite::Connection, blobs: &[BlobHash]) -> rusqlite::Result<i64> {
     let mut total = 0i64;
-    for hash_hex in blobs {
-        let mut hash = [0u8; 32];
-        if hex::decode_to_slice(hash_hex, &mut hash).is_err() {
-            continue;
-        }
-        if crate::store::blobs::blob_is_claimed(c, &hash)? {
+    for hash in blobs {
+        if crate::store::blobs::blob_is_claimed(c, hash)? {
             continue;
         }
         let size: Option<i64> = c
-            .query_row("SELECT size FROM blobs WHERE hash = ?1", [&hash[..]], |r| {
+            .query_row("SELECT size FROM blobs WHERE hash = ?1", [hash], |r| {
                 r.get(0)
             })
             .ok();
@@ -305,8 +293,8 @@ pub fn insert_event(c: &rusqlite::Connection, ev: &ParsedEvent) -> rusqlite::Res
         "INSERT INTO events(id, owner, collection, created_at, expires_at, data, size)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         rusqlite::params![
-            &ev.id[..],
-            &ev.owner[..],
+            ev.id,
+            ev.owner,
             ev.collection,
             ev.created_at,
             ev.expires_at,
@@ -317,22 +305,18 @@ pub fn insert_event(c: &rusqlite::Connection, ev: &ParsedEvent) -> rusqlite::Res
     for l in &ev.labels {
         c.execute(
             "INSERT OR IGNORE INTO labels(event_id, label) VALUES (?1, ?2)",
-            rusqlite::params![&ev.id[..], l],
+            rusqlite::params![ev.id, l],
         )?;
     }
-    for hash_hex in &ev.blobs {
-        let mut hash = [0u8; 32];
-        if hex::decode_to_slice(hash_hex, &mut hash).is_err() {
-            continue;
-        }
-        let was_claimed = crate::store::blobs::blob_is_claimed(c, &hash)?;
+    for hash in &ev.blobs {
+        let was_claimed = crate::store::blobs::blob_is_claimed(c, hash)?;
         c.execute(
             "INSERT OR IGNORE INTO blob_refs(hash, event_id) VALUES (?1, ?2)",
-            rusqlite::params![&hash[..], &ev.id[..]],
+            rusqlite::params![hash, ev.id],
         )?;
         if !was_claimed {
             let size: Option<i64> = c
-                .query_row("SELECT size FROM blobs WHERE hash = ?1", [&hash[..]], |r| {
+                .query_row("SELECT size FROM blobs WHERE hash = ?1", [hash], |r| {
                     r.get(0)
                 })
                 .ok();
@@ -340,7 +324,7 @@ pub fn insert_event(c: &rusqlite::Connection, ev: &ParsedEvent) -> rusqlite::Res
                 crate::db::bump_counters(c, 0, 0, size)?;
             }
         }
-        crate::store::blobs::refresh_blob_expiry(c, &hash)?;
+        crate::store::blobs::refresh_blob_expiry(c, hash)?;
     }
     crate::db::bump_counters(c, ev.size as i64, 0, 0)?;
     bump_event_version();
@@ -352,7 +336,7 @@ pub fn insert_event(c: &rusqlite::Connection, ev: &ParsedEvent) -> rusqlite::Res
 /// mid-batch cannot leave a live event whose blob refs are already gone (the
 /// blobs would then expire under a live event). Ids with no row are skipped.
 /// Returns (bytes freed, events actually deleted).
-pub fn delete_events(c: &rusqlite::Connection, ids: &[[u8; 32]]) -> rusqlite::Result<(i64, i64)> {
+pub fn delete_events(c: &rusqlite::Connection, ids: &[EventId]) -> rusqlite::Result<(i64, i64)> {
     let mut freed = 0i64;
     let mut deleted = 0i64;
     let mut deleted_any = false;
@@ -366,13 +350,13 @@ pub fn delete_events(c: &rusqlite::Connection, ids: &[[u8; 32]]) -> rusqlite::Re
 
         // Capture the blobs this event was keeping alive, drop its refs, then
         // re-derive each deadline from the remaining live events.
-        let mut hashes: Vec<[u8; 32]> = Vec::new();
+        let mut hashes: Vec<BlobHash> = Vec::new();
         {
             let mut stmt = c.prepare("SELECT hash FROM blob_refs WHERE event_id = ?1")?;
             let mut rows = stmt.query([id])?;
             while let Some(r) = rows.next()? {
                 let h: Vec<u8> = r.get(0)?;
-                if let Ok(hash) = h.try_into() {
+                if let Some(hash) = BlobHash::from_slice(&h) {
                     hashes.push(hash);
                 }
             }
@@ -390,9 +374,7 @@ pub fn delete_events(c: &rusqlite::Connection, ids: &[[u8; 32]]) -> rusqlite::Re
             crate::store::blobs::refresh_blob_expiry(c, h)?;
             if !crate::store::blobs::blob_is_claimed(c, h)? {
                 let size: Option<i64> = c
-                    .query_row("SELECT size FROM blobs WHERE hash = ?1", [&h[..]], |r| {
-                        r.get(0)
-                    })
+                    .query_row("SELECT size FROM blobs WHERE hash = ?1", [h], |r| r.get(0))
                     .ok();
                 if let Some(size) = size {
                     crate::db::bump_counters(c, 0, 0, -size)?;
@@ -408,7 +390,7 @@ pub fn delete_events(c: &rusqlite::Connection, ids: &[[u8; 32]]) -> rusqlite::Re
     Ok((freed, deleted))
 }
 
-pub fn event_exists(c: &rusqlite::Connection, id: &[u8; 32]) -> rusqlite::Result<bool> {
+pub fn event_exists(c: &rusqlite::Connection, id: &EventId) -> rusqlite::Result<bool> {
     c.query_row(
         "SELECT EXISTS(SELECT 1 FROM events WHERE id = ?1)",
         [id],
@@ -422,16 +404,16 @@ pub fn event_exists(c: &rusqlite::Connection, id: &[u8; 32]) -> rusqlite::Result
 // ---------------------------------------------------------------------------
 
 /// Opaque page cursor: **base64url unpadded** of 8-byte BE `created_at` ++ 32-byte id.
-pub fn encode_cursor(created_at: i64, id: &[u8; 32]) -> String {
+pub fn encode_cursor(created_at: Timestamp, id: &EventId) -> String {
     use base64::Engine;
     let mut b = Vec::with_capacity(40);
-    b.extend_from_slice(&created_at.to_be_bytes());
-    b.extend_from_slice(id);
+    b.extend_from_slice(&created_at.get().to_be_bytes());
+    b.extend_from_slice(id.as_bytes());
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b)
 }
 
 /// Decode a cursor produced by [`encode_cursor`]. One format, no fallbacks.
-pub fn decode_cursor(s: &str) -> Option<(i64, [u8; 32])> {
+pub fn decode_cursor(s: &str) -> Option<(Timestamp, EventId)> {
     use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
     let raw = URL_SAFE_NO_PAD.decode(s.trim()).ok()?;
     if raw.len() != 40 {
@@ -439,9 +421,8 @@ pub fn decode_cursor(s: &str) -> Option<(i64, [u8; 32])> {
     }
     let mut at = [0u8; 8];
     at.copy_from_slice(&raw[..8]);
-    let mut id = [0u8; 32];
-    id.copy_from_slice(&raw[8..]);
-    Some((i64::from_be_bytes(at), id))
+    let id = EventId::from_slice(&raw[8..])?;
+    Some((Timestamp::new(i64::from_be_bytes(at)), id))
 }
 
 /// Half-open time range `[gte, lt)` on a unix-seconds column. Either bound
@@ -449,8 +430,8 @@ pub fn decode_cursor(s: &str) -> Option<(i64, [u8; 32])> {
 #[derive(Debug, Default, Clone, Copy, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TimeRange {
-    pub gte: Option<i64>,
-    pub lt: Option<i64>,
+    pub gte: Option<Timestamp>,
+    pub lt: Option<Timestamp>,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -461,7 +442,7 @@ pub struct ListFilters {
     /// one is set.
     pub collection_glob: Option<String>,
     pub labels: Vec<String>,
-    pub owner_hex: Option<String>,
+    pub owner: Option<OwnerKey>,
     pub limit: u32,
     pub created_at: TimeRange,
     pub expires_at: TimeRange,
@@ -469,9 +450,9 @@ pub struct ListFilters {
 
 #[derive(Debug, Clone)]
 pub struct ListedRow {
-    pub id: [u8; 32],
-    pub created_at: i64,
-    pub expires_at: i64,
+    pub id: EventId,
+    pub created_at: Timestamp,
+    pub expires_at: Timestamp,
     pub served: Vec<u8>,
 }
 
@@ -519,10 +500,8 @@ pub fn build_predicate(f: &ListFilters, now: i64) -> (String, Vec<SqlParam>) {
     } else if let Some(pat) = &f.collection_glob {
         push_collection_glob(&mut sql, &mut binds, pat);
     }
-    if let Some(o) = &f.owner_hex
-        && let Ok(ob) = hex::decode(o)
-    {
-        let p = next_bind(&mut binds, SqlParam::B(ob));
+    if let Some(owner) = &f.owner {
+        let p = next_bind(&mut binds, SqlParam::B(owner.as_bytes().to_vec()));
         sql.push_str(&format!(" AND owner = {p}"));
     }
     if !f.labels.is_empty() {
@@ -545,11 +524,11 @@ pub fn build_predicate(f: &ListFilters, now: i64) -> (String, Vec<SqlParam>) {
 /// by the route layer (at least one bound, `gte < lt`); this only emits SQL.
 fn push_time_range(sql: &mut String, binds: &mut Vec<SqlParam>, col: &str, r: &TimeRange) {
     if let Some(v) = r.gte {
-        let p = next_bind(binds, SqlParam::I(v));
+        let p = next_bind(binds, SqlParam::I(v.get()));
         sql.push_str(&format!(" AND {col} >= {p}"));
     }
     if let Some(v) = r.lt {
-        let p = next_bind(binds, SqlParam::I(v));
+        let p = next_bind(binds, SqlParam::I(v.get()));
         sql.push_str(&format!(" AND {col} < {p}"));
     }
 }
@@ -598,13 +577,13 @@ fn push_collection_glob(sql: &mut String, binds: &mut Vec<SqlParam>, pat: &str) 
 pub fn list_sql(
     mut pred: String,
     binds: &mut Vec<SqlParam>,
-    cursor: Option<(i64, [u8; 32])>,
+    cursor: Option<(Timestamp, EventId)>,
     limit: u32,
 ) -> String {
     if let Some((c, id)) = cursor {
-        let p1 = next_bind(binds, SqlParam::I(c));
-        let p2 = next_bind(binds, SqlParam::I(c));
-        let p3 = next_bind(binds, SqlParam::B(id.to_vec()));
+        let p1 = next_bind(binds, SqlParam::I(c.get()));
+        let p2 = next_bind(binds, SqlParam::I(c.get()));
+        let p3 = next_bind(binds, SqlParam::B(id.into_bytes().to_vec()));
         pred.push_str(&format!(
             " AND (created_at < {p1} OR (created_at = {p2} AND id < {p3}))"
         ));
@@ -626,11 +605,8 @@ pub fn run_list(
     let mut rows = stmt.query(refs.as_slice())?;
     let mut out = Vec::new();
     while let Some(r) = rows.next()? {
-        let id_raw: Vec<u8> = r.get(0)?;
-        let mut id = [0u8; 32];
-        id.copy_from_slice(&id_raw);
         out.push(ListedRow {
-            id,
+            id: r.get(0)?,
             created_at: r.get(1)?,
             expires_at: r.get(2)?,
             served: r.get(3)?,
@@ -658,12 +634,11 @@ mod tests {
 
     fn test_event(id_byte: u8) -> ParsedEvent {
         ParsedEvent {
-            id_hex: format!("{id_byte:02x}").repeat(32),
-            id: [id_byte; 32],
-            owner: [7u8; 32],
+            id: EventId::new([id_byte; 32]),
+            owner: OwnerKey::new([7u8; 32]),
             collection: "test".into(),
-            created_at: 1,
-            expires_at: 9_999_999_999,
+            created_at: Timestamp::new(1),
+            expires_at: Timestamp::new(9_999_999_999),
             labels: vec!["team".into()],
             blobs: vec![],
             served_bytes: br#"{"collection":"test"}"#.to_vec(),
@@ -726,14 +701,14 @@ mod tests {
         // [gte, lt): bucket boundaries never overlap.
         assert_eq!(
             count(&filters(TimeRange {
-                gte: Some(100),
-                lt: Some(200)
+                gte: Some(Timestamp::new(100)),
+                lt: Some(Timestamp::new(200))
             })),
             1
         );
         assert_eq!(
             count(&filters(TimeRange {
-                gte: Some(200),
+                gte: Some(Timestamp::new(200)),
                 lt: None
             })),
             2
@@ -741,14 +716,14 @@ mod tests {
         assert_eq!(
             count(&filters(TimeRange {
                 gte: None,
-                lt: Some(200)
+                lt: Some(Timestamp::new(200))
             })),
             1
         );
         assert_eq!(
             count(&filters(TimeRange {
-                gte: Some(400),
-                lt: Some(500)
+                gte: Some(Timestamp::new(400)),
+                lt: Some(Timestamp::new(500))
             })),
             0
         );
@@ -801,7 +776,7 @@ mod tests {
 
         let stored_at = 1_700_000_000i64;
         let hash = [0xabu8; 32];
-        let hash_hex = hex::encode(hash);
+        let hash_typed = BlobHash::new(hash);
         let unclaimed = stored_at + crate::db::BLOB_UNCLAIMED_TTL_SECONDS;
         c.execute(
             "INSERT INTO blobs(hash, size, stored_at, expires_at)
@@ -821,15 +796,15 @@ mod tests {
 
         // A short event pulls the blob down to its own expiry.
         let mut short = test_event(3);
-        short.expires_at = stored_at + 5_000;
-        short.blobs = vec![hash_hex.clone()];
+        short.expires_at = Timestamp::new(stored_at + 5_000);
+        short.blobs = vec![hash_typed];
         assert!(insert_event(&c, &short).unwrap());
         assert_eq!(expiry(&c), stored_at + 5_000);
 
         // The longest-lived referencing event wins.
         let mut long = test_event(4);
-        long.expires_at = stored_at + 9_000;
-        long.blobs = vec![hash_hex.clone()];
+        long.expires_at = Timestamp::new(stored_at + 9_000);
+        long.blobs = vec![hash_typed];
         assert!(insert_event(&c, &long).unwrap());
         assert_eq!(expiry(&c), stored_at + 9_000);
 
@@ -854,7 +829,7 @@ mod tests {
         assert!(insert_event(&c, &ev).unwrap());
 
         // Missing ids are skipped; present ones are deleted and counted.
-        let (freed, deleted) = delete_events(&c, &[[9u8; 32], ev.id]).unwrap();
+        let (freed, deleted) = delete_events(&c, &[EventId::new([9u8; 32]), ev.id]).unwrap();
         assert_eq!(deleted, 1);
         assert_eq!(freed, ev.size as i64);
         let rows: i64 = c
@@ -1040,8 +1015,11 @@ mod tests {
             .map(|v| v.as_str().unwrap().to_string())
             .collect();
         assert_eq!(served_blobs, blobs, "client order was not preserved");
-        assert_eq!(served["id"].as_str().unwrap(), parsed.id_hex);
-        assert_eq!(parsed.blobs, blobs);
+        assert_eq!(served["id"].as_str().unwrap(), parsed.id.to_hex());
+        assert_eq!(
+            parsed.blobs.iter().map(|h| h.to_hex()).collect::<Vec<_>>(),
+            blobs
+        );
     }
 
     #[test]

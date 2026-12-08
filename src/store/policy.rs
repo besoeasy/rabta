@@ -15,6 +15,8 @@
 
 use serde_json::Value as Json;
 
+use crate::types::OwnerKey;
+
 /// Maximum number of rules accepted in one `POLICY` value.
 pub const MAX_POLICY_RULES: usize = 16;
 /// Maximum list length of each field inside one rule.
@@ -35,14 +37,14 @@ const MAX_DAY_BOUND: i64 = crate::db::MAX_TTL_SECONDS / SECONDS_PER_DAY;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PolicyRule {
     /// Exact owner keys; empty when the field is a wildcard.
-    owners: Vec<[u8; 32]>,
+    owners: Vec<OwnerKey>,
     /// Collection glob patterns for `LIKE` matching (`*` is the only
     /// wildcard); compiled to LIKE patterns at parse time.
     collections: Vec<String>,
     /// Label glob patterns matched against any of the event's labels.
     labels: Vec<String>,
     /// Exact owner keys to exclude.
-    not_owners: Vec<[u8; 32]>,
+    not_owners: Vec<OwnerKey>,
     /// Collection glob patterns to exclude.
     not_collections: Vec<String>,
     /// Label glob patterns to exclude: the event must own none of them.
@@ -201,7 +203,7 @@ impl PolicyRule {
                 .collect::<Vec<_>>()
                 .join(",");
             for k in &self.owners {
-                params.push(rusqlite::types::Value::Blob(k.to_vec()));
+                params.push(rusqlite::types::Value::Blob(k.as_bytes().to_vec()));
             }
             parts.push(format!("{alias}.owner IN ({holes})"));
         }
@@ -248,7 +250,7 @@ impl PolicyRule {
                 .collect::<Vec<_>>()
                 .join(",");
             for k in &self.not_owners {
-                params.push(rusqlite::types::Value::Blob(k.to_vec()));
+                params.push(rusqlite::types::Value::Blob(k.as_bytes().to_vec()));
             }
             parts.push(format!("{alias}.owner NOT IN ({holes})"));
         }
@@ -464,14 +466,14 @@ fn parse_owner_list(
     raw: Option<&Json>,
     field: &str,
     wildcard: Wildcard,
-) -> Result<Vec<[u8; 32]>, String> {
+) -> Result<Vec<OwnerKey>, String> {
     let Some(raw) = raw else {
         return Ok(Vec::new());
     };
     let list = raw
         .as_array()
         .ok_or(format!("`{field}` must be an array of strings"))?;
-    let mut seen: Vec<[u8; 32]> = Vec::new();
+    let mut seen: Vec<OwnerKey> = Vec::new();
     for (i, v) in list.iter().enumerate() {
         let s = v
             .as_str()
@@ -486,19 +488,14 @@ fn parse_owner_list(
                 }
             }
         }
-        let hex_part = s.strip_prefix("ed25519:").ok_or_else(|| {
-            format!("`{field}[{i}]` = `{s}`: keys must use the `ed25519:<64 hex>` form")
+        let key: OwnerKey = s.parse().map_err(|_| {
+            if s.starts_with("ed25519:") {
+                format!("`{field}[{i}]` = `{s}`: expected `ed25519:` followed by 64 hex characters")
+            } else {
+                format!("`{field}[{i}]` = `{s}`: keys must use the `ed25519:<64 hex>` form")
+            }
         })?;
-        if hex_part.len() != 64 || !hex_part.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err(format!(
-                "`{field}[{i}]` = `{s}`: expected `ed25519:` followed by 64 hex characters"
-            ));
-        }
-        let bytes = hex::decode(hex_part).map_err(|e| format!("`{field}[{i}]`: {e}"))?;
-        let key: [u8; 32] = bytes
-            .try_into()
-            .map_err(|_| format!("`{field}[{i}]`: expected 32 bytes"))?;
-        ed25519_dalek::VerifyingKey::from_bytes(&key)
+        ed25519_dalek::VerifyingKey::from_bytes(key.as_bytes())
             .map_err(|_| format!("`{field}[{i}]` = `{s}`: not a valid Ed25519 public key"))?;
         if !seen.contains(&key) {
             seen.push(key);
@@ -602,7 +599,7 @@ impl PolicyRule {
         labels: Vec<String>,
     ) -> PolicyRule {
         PolicyRule {
-            owners,
+            owners: owners.into_iter().map(OwnerKey::new).collect(),
             collections: collections.iter().map(|p| compile_pattern(p)).collect(),
             labels: labels.iter().map(|p| compile_pattern(p)).collect(),
             ..PolicyRule::default()
@@ -643,7 +640,7 @@ mod tests {
         .unwrap();
         assert_eq!(rules.rule_count(), 2);
         let first = &rules.rules[0];
-        assert_eq!(first.owners, vec![key_bytes(1)]);
+        assert_eq!(first.owners, vec![OwnerKey::new(key_bytes(1))]);
         assert_eq!(first.collections, vec!["notes"]);
         assert_eq!(first.labels, vec!["keep"]);
         assert_eq!(rules.rules[1].collections, vec!["archive/%"]);
@@ -677,7 +674,7 @@ mod tests {
         assert_eq!(first.not_collections, vec!["journal/tmp/%"]);
         assert!(first.owners.is_empty() && first.labels.is_empty());
         let second = &rules.rules[1];
-        assert_eq!(second.not_owners, vec![key_bytes(4)]);
+        assert_eq!(second.not_owners, vec![OwnerKey::new(key_bytes(4))]);
         assert_eq!(second.not_labels, vec!["secret%", "tmp"]);
 
         // `*` would exclude every record: refused in each negated field.

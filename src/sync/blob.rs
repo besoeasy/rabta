@@ -6,33 +6,29 @@ use rusqlite::{Connection, params};
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 
+use crate::types::BlobHash;
+
 /// Abort if a chunk stalls for more than 30 seconds
 pub const BLOB_STALL_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone)]
 pub struct BlobQueueItem {
-    pub hash: [u8; 32],
-    pub hash_hex: String,
+    pub hash: BlobHash,
 }
 
 /// Enqueue missing blob hashes when an event referencing them is accepted.
 /// Returns the list of hashes that were actually missing and newly enqueued.
 pub fn enqueue_missing_blobs(
     c: &Connection,
-    hashes: &[String],
+    hashes: &[BlobHash],
     now: i64,
-) -> rusqlite::Result<Vec<String>> {
+) -> rusqlite::Result<Vec<BlobHash>> {
     let mut missing = Vec::new();
-    for hex_hash in hashes {
-        let mut hash = [0u8; 32];
-        if hex::decode_to_slice(hex_hash, &mut hash).is_err() {
-            continue;
-        }
-
+    for hash in hashes {
         // Check if already in blobs table
         let exists: bool = c.query_row(
             "SELECT EXISTS(SELECT 1 FROM blobs WHERE hash = ?1)",
-            params![&hash[..]],
+            params![hash],
             |r| r.get(0),
         )?;
         if exists {
@@ -42,10 +38,10 @@ pub fn enqueue_missing_blobs(
         let inserted = c.execute(
             "INSERT OR IGNORE INTO sync_blob_queue (hash, state, first_seen_at)
              VALUES (?1, 'pending', ?2)",
-            params![&hash[..], now],
+            params![hash, now],
         )?;
         if inserted > 0 {
-            missing.push(hex_hash.clone());
+            missing.push(*hash);
         }
     }
     Ok(missing)
@@ -66,12 +62,9 @@ pub fn next_pending_blobs(
 
     let rows = stmt.query_map(params![now, limit as i64], |r| {
         let raw: Vec<u8> = r.get(0)?;
-        let mut hash = [0u8; 32];
-        if raw.len() == 32 {
-            hash.copy_from_slice(&raw);
-        }
-        let hash_hex = hex::encode(hash);
-        Ok(BlobQueueItem { hash, hash_hex })
+        // Malformed queue rows have always folded to the zero hash here.
+        let hash = BlobHash::from_slice(&raw).unwrap_or_else(|| BlobHash::new([0u8; 32]));
+        Ok(BlobQueueItem { hash })
     })?;
 
     let mut items = Vec::new();
@@ -81,43 +74,28 @@ pub fn next_pending_blobs(
     Ok(items)
 }
 
-pub fn mark_blob_downloading(c: &Connection, hash: &[u8; 32]) -> rusqlite::Result<()> {
+pub fn mark_blob_downloading(c: &Connection, hash: &BlobHash) -> rusqlite::Result<()> {
     c.execute(
         "UPDATE sync_blob_queue SET state = 'downloading' WHERE hash = ?1",
-        params![&hash[..]],
+        params![hash],
     )?;
     Ok(())
 }
 
-pub fn mark_blob_completed(c: &Connection, hash: &[u8; 32]) -> rusqlite::Result<()> {
-    c.execute(
-        "DELETE FROM sync_blob_queue WHERE hash = ?1",
-        params![&hash[..]],
-    )?;
+pub fn mark_blob_completed(c: &Connection, hash: &BlobHash) -> rusqlite::Result<()> {
+    c.execute("DELETE FROM sync_blob_queue WHERE hash = ?1", params![hash])?;
     Ok(())
 }
 
-pub fn mark_blob_failed(c: &Connection, hash: &[u8; 32], now: i64) -> rusqlite::Result<()> {
+pub fn mark_blob_failed(c: &Connection, hash: &BlobHash, now: i64) -> rusqlite::Result<()> {
     c.execute(
         "UPDATE sync_blob_queue
          SET state = 'pending', attempts = attempts + 1,
              next_attempt_at = ?2 + MIN(3600, 30 * (1 << MIN(attempts, 6)))
          WHERE hash = ?1",
-        params![&hash[..], now],
+        params![hash, now],
     )?;
     Ok(())
-}
-
-/// Parse a peer-supplied blob hash. Peers are untrusted: anything that is
-/// not exactly 64 hex chars decoding to 32 bytes is rejected, so values
-/// like `../` can never reach a filesystem path or URL.
-pub fn parse_peer_hash(s: &str) -> Option<[u8; 32]> {
-    if s.len() != 64 {
-        return None;
-    }
-    let mut h = [0u8; 32];
-    hex::decode_to_slice(s, &mut h).ok()?;
-    Some(h)
 }
 
 /// Requeue blobs left in 'downloading' by a process exit. Only 'pending'
@@ -139,7 +117,7 @@ pub fn reset_interrupted_downloads(c: &Connection, now: i64) -> rusqlite::Result
 pub async fn upload_blob(
     client: &Client,
     peer_url: &str,
-    hash: &[u8; 32],
+    hash: &BlobHash,
     data_dir: &Path,
 ) -> Result<(), String> {
     let path = crate::store::blobs::blob_path(data_dir, hash);
@@ -172,11 +150,11 @@ pub async fn upload_blob(
 pub async fn download_blob(
     client: &Client,
     peer_url: &str,
-    hash: &[u8; 32],
+    hash: &BlobHash,
     data_dir: &Path,
     max_single_blob: u64,
 ) -> Result<PathBuf, String> {
-    let hash_hex = hex::encode(hash);
+    let hash_hex = hash.to_hex();
     let url = format!(
         "{}/api/v1/blobs/{}",
         peer_url.trim_end_matches('/'),
@@ -246,9 +224,9 @@ pub async fn download_blob(
         return Err("peer served an empty blob".to_string());
     }
 
-    let digest: [u8; 32] = hasher.finalize().into();
-    let actual_hex = hex::encode(digest);
-    if actual_hex != hash_hex {
+    let digest = BlobHash::new(hasher.finalize().into());
+    let actual_hex = digest.to_hex();
+    if digest != *hash {
         let _ = tokio::fs::remove_file(&tmp_file_path).await;
         return Err(format!(
             "sha256 mismatch: expected {hash_hex}, got {actual_hex}"
@@ -270,27 +248,6 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("rabta-{tag}-{}-{nanos}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
-    }
-
-    #[test]
-    fn peer_hash_parsing_rejects_traversal_and_garbage() {
-        // Well-formed hashes decode (either case).
-        assert_eq!(parse_peer_hash(&"ab".repeat(32)), Some([0xabu8; 32]));
-        assert_eq!(parse_peer_hash(&"AB".repeat(32)), Some([0xabu8; 32]));
-        // Path traversal and separator tricks never decode.
-        assert_eq!(parse_peer_hash("../../../etc/passwd"), None);
-        assert_eq!(parse_peer_hash(&("../".repeat(21) + "ab")), None);
-        assert_eq!(
-            parse_peer_hash(&format!("{}etc/passwd", "a".repeat(54))),
-            None
-        );
-        // Wrong lengths and non-hex content are rejected.
-        assert_eq!(parse_peer_hash(""), None);
-        assert_eq!(parse_peer_hash("ab"), None);
-        assert_eq!(parse_peer_hash(&"a".repeat(63)), None);
-        assert_eq!(parse_peer_hash(&"a".repeat(65)), None);
-        assert_eq!(parse_peer_hash(&"g".repeat(64)), None);
-        assert_eq!(parse_peer_hash(&("ab".repeat(31) + "zz")), None);
     }
 
     #[test]
@@ -352,7 +309,7 @@ mod tests {
         let err = download_blob(
             &client,
             &format!("http://{addr}"),
-            &[7u8; 32],
+            &BlobHash::new([7u8; 32]),
             &dir,
             1_000_000,
         )

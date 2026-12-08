@@ -16,6 +16,7 @@ use crate::store::events::{self, ListFilters, ListedRow};
 use crate::store::ingest;
 use crate::store::queries;
 use crate::store::reaper;
+use crate::types::{EventId, OwnerKey, Timestamp};
 
 type Connection = rusqlite::Connection;
 
@@ -73,7 +74,7 @@ pub async fn publish_envelope(n: AppState, bytes: Vec<u8>) -> ApiResult<Response
 
     let body = json!({
         "status": if inserted { "stored" } else { "duplicate" },
-        "id": ev.id_hex,
+        "id": ev.id.to_hex(),
     });
     let status = if inserted {
         StatusCode::CREATED
@@ -111,10 +112,10 @@ pub struct EventsGetParams {
     pub owner: Option<String>,
     pub limit: Option<u32>,
     pub cursor: Option<String>,
-    pub since: Option<i64>,
-    pub until: Option<i64>,
-    pub expires_since: Option<i64>,
-    pub expires_until: Option<i64>,
+    pub since: Option<Timestamp>,
+    pub until: Option<Timestamp>,
+    pub expires_since: Option<Timestamp>,
+    pub expires_until: Option<Timestamp>,
 }
 
 impl TryFrom<EventsGetParams> for ListQuery {
@@ -190,21 +191,21 @@ pub fn compute_query_hash(q: &ListQuery) -> u64 {
     if let Some(cr) = &q.created_at {
         if let Some(gte) = cr.gte {
             hasher.update(b"cr_gte:");
-            hasher.update(gte.to_be_bytes());
+            hasher.update(gte.get().to_be_bytes());
         }
         if let Some(lt) = cr.lt {
             hasher.update(b"cr_lt:");
-            hasher.update(lt.to_be_bytes());
+            hasher.update(lt.get().to_be_bytes());
         }
     }
     if let Some(ex) = &q.expires_at {
         if let Some(gte) = ex.gte {
             hasher.update(b"ex_gte:");
-            hasher.update(gte.to_be_bytes());
+            hasher.update(gte.get().to_be_bytes());
         }
         if let Some(lt) = ex.lt {
             hasher.update(b"ex_lt:");
-            hasher.update(lt.to_be_bytes());
+            hasher.update(lt.get().to_be_bytes());
         }
     }
     let result = hasher.finalize();
@@ -215,7 +216,7 @@ pub fn compute_query_hash(q: &ListQuery) -> u64 {
 struct ParsedListEtag {
     version: u64,
     qhash: u64,
-    min_exp: i64,
+    min_exp: Timestamp,
     chash: u64,
 }
 
@@ -234,9 +235,7 @@ fn parse_list_etag(s: &str) -> Option<ParsedListEtag> {
     }
     let version = version_str.parse::<u64>().ok()?;
     let qhash = u64::from_str_radix(qhash_str, 16).ok()?;
-    let min_exp = u64::from_str_radix(min_exp_str, 16)
-        .ok()
-        .map(|x| x as i64)?;
+    let min_exp = Timestamp::new(u64::from_str_radix(min_exp_str, 16).ok()? as i64);
     let chash = u64::from_str_radix(chash_str, 16).ok()?;
     Some(ParsedListEtag {
         version,
@@ -265,21 +264,10 @@ fn validate_labels(labels: &[String]) -> ApiResult<()> {
 
 /// `owner` filter takes the canonical `ed25519:<64hex>` form (same as the
 /// envelope), normalized lowercase. No bare-hex shorthand.
-fn normalize_owner(s: &str) -> Option<String> {
-    let hexed = s.strip_prefix("ed25519:")?.to_ascii_lowercase();
-    if hexed.len() == 64 && hexed.bytes().all(|b| b.is_ascii_hexdigit()) {
-        Some(hexed)
-    } else {
-        None
-    }
-}
-
-fn owner_filter_for(s: &Option<String>) -> ApiResult<Option<String>> {
+fn owner_filter_for(s: &Option<String>) -> ApiResult<Option<OwnerKey>> {
     match s {
         None => Ok(None),
-        Some(raw) => normalize_owner(raw)
-            .map(Some)
-            .ok_or_else(ApiError::bad_owner),
+        Some(raw) => raw.parse().map(Some).map_err(|_| ApiError::bad_owner()),
     }
 }
 
@@ -307,11 +295,11 @@ pub async fn list_with_etag(n: AppState, p: ListQuery, headers: &HeaderMap) -> A
             if let Some(parsed) = parse_list_etag(part)
                 && parsed.qhash == qhash
                 && parsed.version == current_ver
-                && (parsed.min_exp == 0 || now < parsed.min_exp)
+                && (parsed.min_exp.get() == 0 || now < parsed.min_exp.get())
             {
                 let etag_val = format!(
                     "\"v{current_ver}-{qhash:016x}-{:016x}-{:016x}\"",
-                    parsed.min_exp.max(0) as u64,
+                    parsed.min_exp.get().max(0) as u64,
                     parsed.chash
                 );
                 let mut resp = StatusCode::NOT_MODIFIED.into_response();
@@ -328,17 +316,22 @@ pub async fn list_with_etag(n: AppState, p: ListQuery, headers: &HeaderMap) -> A
     }
 
     let res = execute_list(&n, &p, now).await?;
-    let min_exp = res.rows.iter().map(|r| r.expires_at).min().unwrap_or(0);
+    let min_exp = res
+        .rows
+        .iter()
+        .map(|r| r.expires_at)
+        .min()
+        .unwrap_or_default();
     let mut chash_hasher = Sha256::new();
     chash_hasher.update((res.rows.len() as u64).to_be_bytes());
     for r in &res.rows {
-        chash_hasher.update(r.id);
+        chash_hasher.update(r.id.as_bytes());
     }
     let chash = u64::from_be_bytes(chash_hasher.finalize()[..8].try_into().unwrap());
     let current_ver = events::current_event_version();
     let computed_etag = format!(
         "\"v{current_ver}-{qhash:016x}-{:016x}-{:016x}\"",
-        min_exp.max(0) as u64,
+        min_exp.get().max(0) as u64,
         chash
     );
 
@@ -428,7 +421,7 @@ async fn execute_list(n: &AppState, p: &ListQuery, now: i64) -> ApiResult<ListRe
         collection: p.collection.clone(),
         collection_glob: p.collection_glob.clone(),
         labels: p.labels.clone(),
-        owner_hex: owner_filter_for(&p.owner)?,
+        owner: owner_filter_for(&p.owner)?,
         limit: p.limit.unwrap_or(20),
         created_at: p.created_at.unwrap_or_default(),
         expires_at: p.expires_at.unwrap_or_default(),
@@ -522,10 +515,10 @@ pub struct EventsCountGetParams {
     pub collection_glob: Option<String>,
     pub labels: Option<String>,
     pub owner: Option<String>,
-    pub since: Option<i64>,
-    pub until: Option<i64>,
-    pub expires_since: Option<i64>,
-    pub expires_until: Option<i64>,
+    pub since: Option<Timestamp>,
+    pub until: Option<Timestamp>,
+    pub expires_since: Option<Timestamp>,
+    pub expires_until: Option<Timestamp>,
 }
 
 impl TryFrom<EventsCountGetParams> for CountQuery {
@@ -664,7 +657,7 @@ async fn count_inner(n: AppState, p: CountQuery) -> ApiResult<Response> {
         collection: p.collection.clone(),
         collection_glob: p.collection_glob,
         labels: p.labels,
-        owner_hex: owner_filter_for(&p.owner)?,
+        owner: owner_filter_for(&p.owner)?,
         limit: 0,
         created_at: p.created_at.unwrap_or_default(),
         expires_at: p.expires_at.unwrap_or_default(),
@@ -681,17 +674,6 @@ async fn count_inner(n: AppState, p: CountQuery) -> ApiResult<Response> {
 // ---------------------------------------------------------------------------
 // GET /api/v1/events/{id} + GET /api/v1/events/{id}/size
 // ---------------------------------------------------------------------------
-
-pub fn parse_id_hex(s: &str) -> ApiResult<[u8; 32]> {
-    if s.len() != 64 {
-        return Err(ApiError::not_found("not a valid event id"));
-    }
-    let mut id = [0u8; 32];
-    if hex::decode_to_slice(s, &mut id).is_err() {
-        return Err(ApiError::not_found("not a valid event id"));
-    }
-    Ok(id)
-}
 
 fn if_none_match_ok(headers: &HeaderMap, etag: &str) -> bool {
     let Some(im) = headers
@@ -720,7 +702,8 @@ pub async fn get_one(
 }
 
 async fn get_one_inner(n: AppState, headers: HeaderMap, id: String) -> ApiResult<Response> {
-    let idb = parse_id_hex(&id)?;
+    let idb =
+        EventId::from_hex_lenient(&id).map_err(|_| ApiError::not_found("not a valid event id"))?;
     let now = reaper::now();
     let row =
         n.db.read(move |c: &Connection| queries::get_event(c, &idb))
@@ -729,16 +712,17 @@ async fn get_one_inner(n: AppState, headers: HeaderMap, id: String) -> ApiResult
     let Some(row) = row else {
         return Err(ApiError::not_found("no such event"));
     };
-    if row.expires_at <= now {
+    if row.expires_at.get() <= now {
         return Err(ApiError::not_found("event expired"));
     }
-    if if_none_match_ok(&headers, &row.id_hex) {
-        let (etag, _ct) = etag_headers(&row.id_hex);
+    let id_hex = row.id.to_hex();
+    if if_none_match_ok(&headers, &id_hex) {
+        let (etag, _ct) = etag_headers(&id_hex);
         let mut resp = StatusCode::NOT_MODIFIED.into_response();
         resp.headers_mut().insert(header::ETAG, etag);
         return Ok(resp);
     }
-    let (etag, ct) = etag_headers(&row.id_hex);
+    let (etag, ct) = etag_headers(&id_hex);
     let resp = axum::http::Response::builder()
         .status(StatusCode::OK)
         .header(header::ETAG, etag)
@@ -757,7 +741,8 @@ pub async fn size(State(n): State<AppState>, Path(id): Path<String>) -> Response
 }
 
 async fn size_inner(n: AppState, id: String) -> ApiResult<Response> {
-    let idb = parse_id_hex(&id)?;
+    let idb =
+        EventId::from_hex_lenient(&id).map_err(|_| ApiError::not_found("not a valid event id"))?;
     let now = reaper::now();
     let row =
         n.db.read(move |c: &Connection| queries::get_event(c, &idb))
@@ -766,7 +751,7 @@ async fn size_inner(n: AppState, id: String) -> ApiResult<Response> {
     let Some(row) = row else {
         return Err(ApiError::not_found("no such event"));
     };
-    if row.expires_at <= now {
+    if row.expires_at.get() <= now {
         return Err(ApiError::not_found("event expired"));
     }
     let attachment_bytes =
@@ -774,7 +759,7 @@ async fn size_inner(n: AppState, id: String) -> ApiResult<Response> {
             .await
             .map_err(|e| ApiError::internal(format!("blob size lookup: {e}")))?;
     let body = json!({
-        "id": row.id_hex,
+        "id": row.id.to_hex(),
         "envelope_size": row.size,
         "total_size": row.size.saturating_add(attachment_bytes),
     });
@@ -996,7 +981,10 @@ mod tests {
 
         // Half-open buckets [lo, hi) tile the timeline without overlap.
         let created_bucket = |lo: Option<i64>, hi: Option<i64>| CountQuery {
-            created_at: Some(events::TimeRange { gte: lo, lt: hi }),
+            created_at: Some(events::TimeRange {
+                gte: lo.map(Timestamp::new),
+                lt: hi.map(Timestamp::new),
+            }),
             ..Default::default()
         };
         assert_eq!(
@@ -1017,7 +1005,7 @@ mod tests {
                 &n,
                 CountQuery {
                     expires_at: Some(events::TimeRange {
-                        lt: Some(1_000_000),
+                        lt: Some(Timestamp::new(1_000_000)),
                         ..Default::default()
                     }),
                     ..Default::default()
@@ -1075,7 +1063,7 @@ mod tests {
             ListQuery {
                 collection_glob: Some("chat/*".into()),
                 created_at: Some(events::TimeRange {
-                    gte: Some(1_700_300_000),
+                    gte: Some(Timestamp::new(1_700_300_000)),
                     lt: None,
                 }),
                 ..Default::default()
@@ -1150,7 +1138,7 @@ mod tests {
 
         let canonical = format!("ed25519:{}", "AB".repeat(32));
         let ok = owner_filter_for(&Some(canonical)).unwrap();
-        assert_eq!(ok, Some("ab".repeat(32)));
+        assert_eq!(ok, Some(OwnerKey::new([0xab; 32])));
     }
 
     #[test]
@@ -1163,8 +1151,8 @@ mod tests {
         assert_eq!(err.code, "bad_json", "an empty range binds no side");
 
         let err = validate_time_range(&events::TimeRange {
-            gte: Some(5),
-            lt: Some(5),
+            gte: Some(Timestamp::new(5)),
+            lt: Some(Timestamp::new(5)),
         })
         .unwrap_err();
         assert_eq!(
@@ -1173,17 +1161,17 @@ mod tests {
         );
 
         validate_time_range(&events::TimeRange {
-            gte: Some(4),
-            lt: Some(5),
+            gte: Some(Timestamp::new(4)),
+            lt: Some(Timestamp::new(5)),
         })
         .unwrap();
         validate_time_range(&events::TimeRange {
             gte: None,
-            lt: Some(5),
+            lt: Some(Timestamp::new(5)),
         })
         .unwrap();
         validate_time_range(&events::TimeRange {
-            gte: Some(4),
+            gte: Some(Timestamp::new(4)),
             lt: None,
         })
         .unwrap();
@@ -1299,7 +1287,7 @@ mod tests {
         let parsed = parse_list_etag(tag).expect("should parse valid etag");
         assert_eq!(parsed.version, 42);
         assert_eq!(parsed.qhash, 0x1234);
-        assert_eq!(parsed.min_exp, 1793280000);
+        assert_eq!(parsed.min_exp.get(), 1793280000);
         assert_eq!(parsed.chash, 0xabcd);
 
         // Weak prefix
@@ -1453,7 +1441,7 @@ mod tests {
 
         // Filter by since
         let params_since = EventsGetParams {
-            since: Some(1_700_000_150),
+            since: Some(Timestamp::new(1_700_000_150)),
             ..Default::default()
         };
         let resp = list_get(

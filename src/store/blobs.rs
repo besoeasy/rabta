@@ -8,14 +8,15 @@ use sha2::{Digest, Sha256};
 
 use crate::db::Db;
 use crate::error::ApiError;
+use crate::types::BlobHash;
 
 /// Blob file layout: `/data/blobs/ab/<64-hex>` — one file per blob,
 /// 2-hex bucket dirs, bytes verified once at store time. Taking the raw
 /// 32-byte hash (never a caller-supplied string) makes path traversal
 /// unrepresentable: the hex encoding is derived here, and its first two
 /// chars are always an ASCII bucket name.
-pub fn blob_path(data_dir: &Path, hash: &[u8; 32]) -> PathBuf {
-    let hash_hex = hex::encode(hash);
+pub fn blob_path(data_dir: &Path, hash: &BlobHash) -> PathBuf {
+    let hash_hex = hash.to_hex();
     data_dir.join("blobs").join(&hash_hex[..2]).join(hash_hex)
 }
 
@@ -389,8 +390,7 @@ pub struct BlobSink {
 
 #[derive(Debug)]
 pub struct Staged {
-    pub hash_hex: String,
-    pub hash: [u8; 32],
+    pub hash: BlobHash,
     pub size: u64,
     pub path: PathBuf, // still temp; caller materializes after commit
     /// Keeps the upload's byte reservation alive until install/refusal, so
@@ -400,9 +400,8 @@ pub struct Staged {
 }
 
 impl Staged {
-    pub fn new(hash: [u8; 32], size: u64, path: PathBuf) -> Self {
+    pub fn new(hash: BlobHash, size: u64, path: PathBuf) -> Self {
         Self {
-            hash_hex: hex::encode(hash),
             hash,
             size,
             path,
@@ -511,11 +510,10 @@ impl BlobSink {
             let _ = std::fs::remove_file(&self.path);
             return Err(Abort::Io(e.to_string()));
         }
-        let hash: [u8; 32] = self.hasher.clone().finalize().into();
+        let hash = BlobHash::new(self.hasher.clone().finalize().into());
         let path = self.path.clone();
         self.done = true;
         Ok(Staged {
-            hash_hex: hex::encode(hash),
             hash,
             size: self.written,
             path,
@@ -693,7 +691,7 @@ pub fn materialize(data_dir: &Path, staged: &Staged) -> std::io::Result<bool> {
 }
 
 /// Whether a live event currently claims this blob.
-pub fn blob_is_claimed(c: &rusqlite::Connection, hash: &[u8; 32]) -> rusqlite::Result<bool> {
+pub fn blob_is_claimed(c: &rusqlite::Connection, hash: &BlobHash) -> rusqlite::Result<bool> {
     c.query_row(
         "SELECT EXISTS(
            SELECT 1 FROM blob_refs r
@@ -730,7 +728,7 @@ pub fn unclaimed_stats(c: &rusqlite::Connection) -> rusqlite::Result<(i64, i64)>
 /// 6-hour window.
 pub fn insert_blob_row(
     c: &rusqlite::Connection,
-    hash: &[u8; 32],
+    hash: &BlobHash,
     size: u64,
     stored_at: i64,
     expires_at: i64,
@@ -906,12 +904,12 @@ pub async fn install_staged_keep(
             let moved = match materialize(&dir, &staged) {
                 Ok(moved) => moved,
                 Err(e) => {
-                    tracing::error!("materialize {}: {e}", staged.hash_hex);
+                    tracing::error!("materialize {}: {e}", staged.hash);
                     drop(tx); // rollback the row: never publish a row without bytes
                     return Ok((Install::Refused, Some(staged)));
                 }
             };
-            let _ = tx.execute("DELETE FROM sync_blob_queue WHERE hash = ?1", [&hash[..]]);
+            let _ = tx.execute("DELETE FROM sync_blob_queue WHERE hash = ?1", [hash]);
             if let Err(e) = tx.commit() {
                 if moved && r == BlobInsertResult::Inserted {
                     let _ = std::fs::remove_file(blob_path(&dir, &hash));
@@ -942,7 +940,7 @@ pub async fn install_staged_keep(
 /// and flush the queue only after commit.
 pub fn delete_blob(
     c: &rusqlite::Connection,
-    hash: &[u8; 32],
+    hash: &BlobHash,
     data_dir: &Path,
 ) -> rusqlite::Result<i64> {
     let mut unlinks = UnlinkQueue::new();
@@ -954,7 +952,7 @@ pub fn delete_blob(
 /// Transaction-safe variant: records the file path instead of unlinking it.
 pub fn delete_blob_with(
     c: &rusqlite::Connection,
-    hash: &[u8; 32],
+    hash: &BlobHash,
     data_dir: &Path,
     unlinks: &mut UnlinkQueue,
 ) -> rusqlite::Result<i64> {
@@ -1013,7 +1011,7 @@ pub fn trim_unclaimed(
         return Ok(Some(out));
     }
 
-    let mut hashes: Vec<[u8; 32]> = Vec::new();
+    let mut hashes: Vec<BlobHash> = Vec::new();
     {
         let mut stmt = c.prepare(
             "SELECT b.hash FROM blobs b
@@ -1030,7 +1028,7 @@ pub fn trim_unclaimed(
         let mut rows = stmt.query([])?;
         while let Some(row) = rows.next()? {
             let raw: Vec<u8> = row.get(0)?;
-            if let Ok(hash) = raw.try_into() {
+            if let Some(hash) = BlobHash::from_slice(&raw) {
                 hashes.push(hash);
             }
         }
@@ -1088,8 +1086,9 @@ pub fn blob_pass_with(
         while let Some(r) = rows.next()? {
             let hash: Vec<u8> = r.get(0)?;
             let size: i64 = r.get(1)?;
-            let mut h = [0u8; 32];
-            h.copy_from_slice(&hash);
+            let Some(h) = BlobHash::from_slice(&hash) else {
+                continue;
+            };
             report.victims.push((h, size));
         }
     }
@@ -1153,7 +1152,7 @@ pub fn blob_pressure_pass_with(
         }
     };
 
-    let mut victims: Vec<([u8; 32], i64)> = Vec::new();
+    let mut victims: Vec<(BlobHash, i64)> = Vec::new();
     {
         let sql = format!(
             "SELECT hash, size FROM blobs
@@ -1187,8 +1186,9 @@ pub fn blob_pressure_pass_with(
         while let Some(r) = rows.next()? {
             let hash: Vec<u8> = r.get(0)?;
             let size: i64 = r.get(1)?;
-            let mut h = [0u8; 32];
-            h.copy_from_slice(&hash);
+            let Some(h) = BlobHash::from_slice(&hash) else {
+                continue;
+            };
             victims.push((h, size));
         }
     }
@@ -1209,7 +1209,7 @@ pub fn blob_pressure_pass_with(
 /// Claimed blobs expire with the latest referencing event; unclaimed blobs
 /// fall back to 6 hours after their first upload. Call after any change to
 /// `blob_refs`.
-pub fn refresh_blob_expiry(c: &rusqlite::Connection, hash: &[u8; 32]) -> rusqlite::Result<()> {
+pub fn refresh_blob_expiry(c: &rusqlite::Connection, hash: &BlobHash) -> rusqlite::Result<()> {
     c.execute(
         "UPDATE blobs
          SET expires_at = COALESCE(
@@ -1243,7 +1243,7 @@ pub fn reconcile_blob_expiry(c: &rusqlite::Connection) -> rusqlite::Result<()> {
 /// eviction ordering. Reads never extend a blob's deadline. Throttled by
 /// `BLOB_REFRESH_SECONDS` so a hot blob costs at most one writer transaction
 /// per hour. A miss or expired row is a no-op.
-pub fn touch_blob(c: &rusqlite::Connection, hash: &[u8; 32], now: i64) -> rusqlite::Result<bool> {
+pub fn touch_blob(c: &rusqlite::Connection, hash: &BlobHash, now: i64) -> rusqlite::Result<bool> {
     let n = c.execute(
         "UPDATE blobs
          SET last_access_at = ?2,
@@ -1268,7 +1268,7 @@ const ACCESS_FLUSH: Duration = Duration::from_secs(5);
 /// A full queue drops the touch, matching the best-effort bookkeeping contract.
 #[derive(Clone, Debug)]
 pub struct AccessTracker {
-    tx: tokio::sync::mpsc::Sender<([u8; 32], i64)>,
+    tx: tokio::sync::mpsc::Sender<(BlobHash, i64)>,
 }
 
 impl AccessTracker {
@@ -1279,7 +1279,7 @@ impl AccessTracker {
     fn start_with(db: Db, flush_every: Duration) -> AccessTracker {
         let (tx, mut rx) = tokio::sync::mpsc::channel(ACCESS_QUEUE);
         tokio::spawn(async move {
-            let mut pending: std::collections::HashMap<[u8; 32], i64> =
+            let mut pending: std::collections::HashMap<BlobHash, i64> =
                 std::collections::HashMap::new();
             let mut ticker = tokio::time::interval(flush_every);
             ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -1305,12 +1305,12 @@ impl AccessTracker {
     }
 
     /// Record one successful read. Never blocks and never fails the read.
-    pub fn record(&self, hash: [u8; 32], now: i64) {
+    pub fn record(&self, hash: BlobHash, now: i64) {
         let _ = self.tx.try_send((hash, now));
     }
 }
 
-async fn flush_access(db: &Db, pending: &mut std::collections::HashMap<[u8; 32], i64>) {
+async fn flush_access(db: &Db, pending: &mut std::collections::HashMap<BlobHash, i64>) {
     if pending.is_empty() {
         return;
     }
@@ -1328,7 +1328,7 @@ async fn flush_access(db: &Db, pending: &mut std::collections::HashMap<[u8; 32],
 pub struct BlobPassReport {
     pub blobs_removed: usize,
     pub blob_bytes: i64,
-    victims: Vec<([u8; 32], i64)>,
+    victims: Vec<(BlobHash, i64)>,
 }
 
 /// Remove stale temp files left behind by cancelled uploads or crashes.
@@ -1376,17 +1376,13 @@ pub async fn boot_hygiene(db: &Db, data_dir: PathBuf) -> rusqlite::Result<()> {
                 };
                 for f in files.flatten() {
                     let hash_hex = f.file_name().to_string_lossy().to_string();
-                    if hash_hex.len() != 64 || !hash_hex.chars().all(|ch| ch.is_ascii_hexdigit()) {
+                    let Ok(id) = BlobHash::from_hex_lenient(&hash_hex) else {
                         continue;
-                    }
-                    let mut id = [0u8; 32];
-                    if let Ok(b) = hex::decode(&hash_hex) {
-                        id.copy_from_slice(&b);
-                    }
+                    };
                     let exists: i64 = c
                         .query_row(
                             "SELECT EXISTS(SELECT 1 FROM blobs WHERE hash = ?1)",
-                            [&id],
+                            [id],
                             |r| r.get(0),
                         )
                         .unwrap_or(1); // on query error, keep (fail open)
@@ -1398,7 +1394,7 @@ pub async fn boot_hygiene(db: &Db, data_dir: PathBuf) -> rusqlite::Result<()> {
         }
         // rows whose file went missing (crash between rename & delete): drop
         // them here so reads never 500 afterwards
-        let mut orphans: Vec<Vec<u8>> = Vec::new();
+        let mut orphans: Vec<BlobHash> = Vec::new();
         {
             let mut stmt = c.prepare("SELECT hash FROM blobs")?;
             let mut rows = stmt.query([])?;
@@ -1407,18 +1403,16 @@ pub async fn boot_hygiene(db: &Db, data_dir: PathBuf) -> rusqlite::Result<()> {
                 // A malformed-length row has no valid blob file by
                 // definition; count it as orphaned rather than slicing
                 // or encoding unchecked DB bytes into a path.
-                let exists = <&[u8; 32]>::try_from(h.as_slice())
-                    .map(|arr| blob_path(&data_dir, arr).exists())
+                let exists = BlobHash::from_slice(&h)
+                    .map(|hash| blob_path(&data_dir, &hash).exists())
                     .unwrap_or(false);
-                if !exists {
-                    orphans.push(h);
+                if !exists && let Some(hash) = BlobHash::from_slice(&h) {
+                    orphans.push(hash);
                 }
             }
         }
         for h in orphans {
-            let mut arr = [0u8; 32];
-            arr.copy_from_slice(&h);
-            delete_blob(c, &arr, &data_dir)?;
+            delete_blob(c, &h, &data_dir)?;
         }
         Ok(())
     })
@@ -1450,8 +1444,7 @@ mod tests {
         let path = tmp_dir(dir).join(tag);
         std::fs::write(&path, &wrapped).unwrap();
         Staged {
-            hash_hex: hex::encode(hash),
-            hash,
+            hash: BlobHash::new(hash),
             size: wrapped.len() as u64,
             path,
             permit: None,
@@ -1579,9 +1572,9 @@ mod tests {
         let staged = sink.finish().unwrap();
 
         let expect: [u8; 32] = Sha256::digest(&wrapped).into();
-        assert_eq!(staged.hash, expect);
+        assert_eq!(staged.hash, BlobHash::new(expect));
         assert_eq!(staged.size as usize, wrapped.len());
-        assert_eq!(staged.hash_hex, hex::encode(expect));
+        assert_eq!(staged.hash.to_hex(), hex::encode(expect));
 
         let db = Db::open(&dir);
         let cfg = test_cfg(&dir);
@@ -1642,7 +1635,7 @@ mod tests {
 
         let path = tmp_dir(&dir).join("peer-raw");
         std::fs::write(&path, b"plain bytes, no container").unwrap();
-        let staged = Staged::new([0xEEu8; 32], 24, path.clone());
+        let staged = Staged::new(BlobHash::new([0xEEu8; 32]), 24, path.clone());
 
         let r = install_staged(&db, &cfg, staged, 0.0).await.unwrap();
         assert_eq!(r, Install::NotEncrypted);
@@ -1695,8 +1688,7 @@ mod tests {
         let bytes = wire_wrap(b"0123456789");
         std::fs::write(&path, &bytes).unwrap();
         let staged = Staged {
-            hash_hex: hex::encode([7u8; 32]),
-            hash: [7u8; 32],
+            hash: BlobHash::new([7u8; 32]),
             size: bytes.len() as u64,
             path: path.clone(),
             permit: None,
@@ -1743,12 +1735,12 @@ mod tests {
         let dir = Path::new("/data");
         let hash = [0xabu8; 32];
         assert_eq!(
-            blob_path(dir, &hash),
+            blob_path(dir, &BlobHash::new(hash)),
             dir.join("blobs").join("ab").join("ab".repeat(32))
         );
         let zero = [0u8; 32];
         assert_eq!(
-            blob_path(dir, &zero),
+            blob_path(dir, &BlobHash::new(zero)),
             dir.join("blobs").join("00").join("00".repeat(32))
         );
     }
@@ -1762,7 +1754,7 @@ mod tests {
 
         let hash = [7u8; 32];
         // A directory at the destination makes the final rename fail.
-        std::fs::create_dir_all(blob_path(&dir, &hash)).unwrap();
+        std::fs::create_dir_all(blob_path(&dir, &BlobHash::new(hash))).unwrap();
         let staged = staged_file(&dir, hash, b"0123456789", "fail");
         let path = staged.path.clone();
 
@@ -1795,8 +1787,7 @@ mod tests {
         let bytes = wire_wrap(b"0123456789");
         std::fs::write(&path, &bytes).unwrap();
         let staged = Staged {
-            hash_hex: hex::encode([7u8; 32]),
-            hash: [7u8; 32],
+            hash: BlobHash::new([7u8; 32]),
             size: bytes.len() as u64,
             path: path.clone(),
             permit: None,
@@ -1829,7 +1820,7 @@ mod tests {
         let db = Db::open(&dir);
         let cfg = test_cfg(&dir);
         let hash = [8u8; 32];
-        let dest = blob_path(&dir, &hash);
+        let dest = blob_path(&dir, &BlobHash::new(hash));
 
         let first = install_staged(&db, &cfg, staged_file(&dir, hash, b"abcd", "first"), 0.0)
             .await
@@ -1859,7 +1850,7 @@ mod tests {
         let db = Db::open(&dir);
         let cfg = test_cfg(&dir);
         let hash = [5u8; 32];
-        let dest = blob_path(&dir, &hash);
+        let dest = blob_path(&dir, &BlobHash::new(hash));
 
         let outcome = install_staged(&db, &cfg, staged_file(&dir, hash, b"abcd", "lease"), 0.0)
             .await
@@ -2128,7 +2119,7 @@ mod tests {
             )
             .unwrap();
             crate::db::bump_counters(c, 2, 30, 30).unwrap();
-            crate::store::blobs::refresh_blob_expiry(c, &claimed).unwrap();
+            crate::store::blobs::refresh_blob_expiry(c, &BlobHash::new(claimed)).unwrap();
 
             let mut unlinks = UnlinkQueue::new();
             // Charged usage is 32 (event 2 + claimed blob 30). Target 0 forces
@@ -2263,7 +2254,10 @@ mod tests {
         })
         .await;
 
-        let first = db.write(move |c| touch_blob(c, &hash, now)).await.unwrap();
+        let first = db
+            .write(move |c| touch_blob(c, &BlobHash::new(hash), now))
+            .await
+            .unwrap();
         assert!(first, "a successful read was not recorded");
 
         let (expires, touched, hits) = db
@@ -2287,14 +2281,14 @@ mod tests {
         assert_eq!(hits, 1);
 
         let throttled = db
-            .write(move |c| touch_blob(c, &hash, now + 10))
+            .write(move |c| touch_blob(c, &BlobHash::new(hash), now + 10))
             .await
             .unwrap();
         assert!(!throttled, "access tracking was not throttled");
 
         let later = now + crate::db::BLOB_REFRESH_SECONDS + 1;
         let renewed = db
-            .write(move |c| touch_blob(c, &hash, later))
+            .write(move |c| touch_blob(c, &BlobHash::new(hash), later))
             .await
             .unwrap();
         assert!(renewed, "access tracking stayed throttled past the window");
@@ -2445,8 +2439,8 @@ mod tests {
         let staged = up.finish().await.unwrap();
 
         let expect: [u8; 32] = Sha256::digest(&wrapped).into();
-        assert_eq!(staged.hash, expect);
-        assert_eq!(staged.hash_hex, hex::encode(expect));
+        assert_eq!(staged.hash, BlobHash::new(expect));
+        assert_eq!(staged.hash.to_hex(), hex::encode(expect));
         assert_eq!(staged.size as usize, wrapped.len());
         assert_eq!(std::fs::read(&staged.path).unwrap(), wrapped);
         assert_eq!(
@@ -2690,7 +2684,7 @@ mod tests {
         assert_eq!(b_row, 1, "a newer unclaimed blob was evicted");
         assert_eq!(c_row, 1);
         assert_eq!(d_row, 1, "the incoming blob was not installed");
-        assert!(!blob_path(&dir, &a).exists());
+        assert!(!blob_path(&dir, &BlobHash::new(a)).exists());
 
         drop(db);
         let _ = std::fs::remove_dir_all(&dir);
@@ -2759,8 +2753,8 @@ mod tests {
         assert_eq!(stale_row, 0, "the least-read blob was not evicted first");
         assert_eq!(hot_row, 1, "cap eviction killed a frequently read blob");
         assert_eq!(fresh_row, 1, "the incoming blob was not installed");
-        assert!(!blob_path(&dir, &stale).exists());
-        assert!(blob_path(&dir, &hot).exists());
+        assert!(!blob_path(&dir, &BlobHash::new(stale)).exists());
+        assert!(blob_path(&dir, &BlobHash::new(hot)).exists());
 
         drop(db);
         let _ = std::fs::remove_dir_all(&dir);
@@ -2827,8 +2821,8 @@ mod tests {
         assert_eq!(stale_row, 0, "the coldest unclaimed blob was not evicted");
         assert_eq!(hot_row, 1, "cap eviction killed a recently read blob");
         assert_eq!(fresh_row, 1, "the incoming blob was not installed");
-        assert!(!blob_path(&dir, &stale).exists());
-        assert!(blob_path(&dir, &hot).exists());
+        assert!(!blob_path(&dir, &BlobHash::new(stale)).exists());
+        assert!(blob_path(&dir, &BlobHash::new(hot)).exists());
 
         drop(db);
         let _ = std::fs::remove_dir_all(&dir);
@@ -2848,7 +2842,7 @@ mod tests {
 
         let claimed = [0x01u8; 32];
         seed_claimed_blob(&db, claimed, [0x10u8; 32], 4, 1).await;
-        std::fs::write(blob_path(&dir, &claimed), b"dddd").unwrap();
+        std::fs::write(blob_path(&dir, &BlobHash::new(claimed)), b"dddd").unwrap();
 
         let a = [0x41u8; 32];
         let b = [0x42u8; 32];
@@ -2890,10 +2884,10 @@ mod tests {
         assert_eq!(b_row, 1, "a newer unclaimed blob was evicted");
         assert_eq!(c_row, 1);
         assert_eq!(claimed_row, 1, "cap eviction touched a claimed blob");
-        assert!(!blob_path(&dir, &a).exists());
-        assert!(blob_path(&dir, &b).exists());
-        assert!(blob_path(&dir, &c).exists());
-        assert!(blob_path(&dir, &claimed).exists());
+        assert!(!blob_path(&dir, &BlobHash::new(a)).exists());
+        assert!(blob_path(&dir, &BlobHash::new(b)).exists());
+        assert!(blob_path(&dir, &BlobHash::new(c)).exists());
+        assert!(blob_path(&dir, &BlobHash::new(claimed)).exists());
 
         drop(db);
         let _ = std::fs::remove_dir_all(&dir);
@@ -2938,7 +2932,7 @@ mod tests {
             .await;
         assert_eq!(kept_row, 1, "a refused upload evicted existing blobs");
         assert_eq!(big_row, 0);
-        assert!(blob_path(&dir, &kept).exists());
+        assert!(blob_path(&dir, &BlobHash::new(kept)).exists());
 
         drop(db);
         let _ = std::fs::remove_dir_all(&dir);
@@ -2960,7 +2954,7 @@ mod tests {
         .await;
 
         let tracker = AccessTracker::start_with(db.clone(), Duration::from_millis(25));
-        tracker.record(hash, 12_000);
+        tracker.record(BlobHash::new(hash), 12_000);
 
         let deadline = std::time::Instant::now() + Duration::from_secs(2);
         loop {

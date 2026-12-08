@@ -13,6 +13,7 @@ use crate::sync::battery::{
 };
 use crate::sync::client::{BatterySectionResponse, RejectedItem, SyncRequest, SyncResponse};
 use crate::sync::range::{RangeDiffResult, compute_range_summary, reconcile_ranges};
+use crate::types::EventId;
 
 pub async fn handle(State(n): State<AppState>, headers: HeaderMap, req: Request<Body>) -> Response {
     let bytes = match tokio::time::timeout(
@@ -83,7 +84,7 @@ async fn sync_inner(
             move |c| -> ApiResult<WritePhaseResult> {
                 // Authenticate peer and nonce
                 let peer_info = verify_sync_request(c, &headers, &body_bytes, now)?;
-                let peer_url = format!("peer:{}", peer_info.peer_key_hex);
+                let peer_url = format!("peer:{}", peer_info.peer_key.to_hex());
                 let _ = c.execute(
                     "INSERT INTO sync_peers (url, last_seen_at) VALUES (?1, ?2)
                      ON CONFLICT(url) DO UPDATE SET last_seen_at = excluded.last_seen_at",
@@ -128,7 +129,7 @@ async fn sync_inner(
                 let mut charged_events = 0usize;
                 let mut rejected = Vec::new();
                 let mut all_missing_blobs = Vec::new();
-                let mut stored_ids: Vec<[u8; 32]> = Vec::new();
+                let mut stored_ids: Vec<EventId> = Vec::new();
                 let mut quota_exhausted = false;
 
                 for ev_val in push_events {
@@ -153,7 +154,7 @@ async fn sync_inner(
 
                     if state_clone.dedup.is_duplicate(&parsed.id) {
                         rejected.push(RejectedItem {
-                            id: parsed.id_hex,
+                            id: parsed.id.to_hex(),
                             code: "duplicate".into(),
                         });
                         continue;
@@ -161,7 +162,7 @@ async fn sync_inner(
 
                     if quota_exhausted {
                         rejected.push(RejectedItem {
-                            id: parsed.id_hex,
+                            id: parsed.id.to_hex(),
                             code: "battery_empty".into(),
                         });
                         continue;
@@ -177,7 +178,7 @@ async fn sync_inner(
                     {
                         quota_exhausted = true;
                         rejected.push(RejectedItem {
-                            id: parsed.id_hex,
+                            id: parsed.id.to_hex(),
                             code: "battery_empty".into(),
                         });
                         continue;
@@ -192,7 +193,7 @@ async fn sync_inner(
                         parsed.size as u64 + claims.max(0) as u64,
                     ) {
                         rejected.push(RejectedItem {
-                            id: parsed.id_hex,
+                            id: parsed.id.to_hex(),
                             code: e.code.into(),
                         });
                         continue;
@@ -207,7 +208,7 @@ async fn sync_inner(
                             if let Ok(missing) =
                                 crate::sync::blob::enqueue_missing_blobs(&tx, &parsed.blobs, now)
                             {
-                                all_missing_blobs.extend(missing);
+                                all_missing_blobs.extend(missing.iter().map(|h| h.to_hex()));
                             }
                             accepted += 1;
                         }
@@ -216,7 +217,7 @@ async fn sync_inner(
                         }
                         Err(_e) => {
                             rejected.push(RejectedItem {
-                                id: parsed.id_hex,
+                                id: parsed.id.to_hex(),
                                 code: "insert_failed".into(),
                             });
                         }
@@ -299,7 +300,12 @@ async fn sync_inner(
         accepted: write_res.accepted,
         rejected: write_res.rejected,
         pull_events: read_res.range_diff.pull_events,
-        known_ids: read_res.range_diff.known_ids,
+        known_ids: read_res
+            .range_diff
+            .known_ids
+            .iter()
+            .map(|id| id.to_hex())
+            .collect(),
         divergent_ranges: read_res.range_diff.divergent_ranges,
         sub_ranges: read_res.range_diff.sub_ranges,
         missing_blobs: write_res.missing_blobs,
@@ -420,10 +426,7 @@ mod tests {
 
         let event_key = SigningKey::from_bytes(&[3u8; 32]);
         let event_val = make_test_event(&event_key, "chat", now);
-        let event_id: [u8; 32] = hex::decode(event_val["id"].as_str().unwrap())
-            .unwrap()
-            .try_into()
-            .unwrap();
+        let event_id = EventId::from_hex_lenient(event_val["id"].as_str().unwrap()).unwrap();
 
         let push_once = {
             let n = n.clone();

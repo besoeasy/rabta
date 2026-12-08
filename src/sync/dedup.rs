@@ -1,6 +1,8 @@
 use std::collections::HashSet;
 use std::sync::RwLock;
 
+use crate::types::EventId;
+
 pub const DEDUP_CAPACITY: usize = 64_000;
 
 /// Fast in-memory duplicate filter for incoming event IDs.
@@ -11,8 +13,8 @@ pub struct IngressDedup {
 }
 
 struct DedupState {
-    seen: HashSet<[u8; 32]>,
-    ring: Vec<[u8; 32]>,
+    seen: HashSet<EventId>,
+    ring: Vec<EventId>,
     pos: usize,
 }
 
@@ -34,7 +36,7 @@ impl IngressDedup {
     }
 
     /// Returns `true` if the event ID is already in the filter (a duplicate).
-    pub fn is_duplicate(&self, id: &[u8; 32]) -> bool {
+    pub fn is_duplicate(&self, id: &EventId) -> bool {
         self.inner
             .read()
             .unwrap_or_else(|p| p.into_inner())
@@ -43,7 +45,7 @@ impl IngressDedup {
     }
 
     /// Records an event ID. Returns `true` if newly recorded, or `false` if it was already present.
-    pub fn record(&self, id: [u8; 32]) -> bool {
+    pub fn record(&self, id: EventId) -> bool {
         let mut state = self.inner.write().unwrap_or_else(|p| p.into_inner());
         if state.seen.contains(&id) {
             return false;
@@ -69,8 +71,8 @@ mod tests {
     #[test]
     fn test_dedup_basic() {
         let dedup = IngressDedup::new();
-        let id1 = [1u8; 32];
-        let id2 = [2u8; 32];
+        let id1 = EventId::new([1u8; 32]);
+        let id2 = EventId::new([2u8; 32]);
 
         assert!(!dedup.is_duplicate(&id1));
         assert!(dedup.record(id1));

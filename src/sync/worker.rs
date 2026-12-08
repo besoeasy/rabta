@@ -4,6 +4,7 @@ use super::client::{SyncClient, SyncRequest};
 use super::range::{RangeSummary, compute_range_summary, get_adaptive_ranges};
 use crate::api::AppState;
 use crate::sync::battery::{self, EVENT_COST, SYNC_BATTERY_MAX, SYNC_FLOOR};
+use crate::types::{BlobHash, EventId};
 
 /// Poll delay after `streak` consecutive sync failures to this peer:
 /// 5s doubling to a 5-minute cap. Purely local retry politeness toward
@@ -19,7 +20,7 @@ pub async fn run_peer_worker(
 ) {
     let client = SyncClient::new(state.identity.clone());
     let mut failure_streak: u32 = 0;
-    let mut pending_push_ids: Vec<[u8; 32]> = Vec::new();
+    let mut pending_push_ids: Vec<EventId> = Vec::new();
     let mut paused_logged = false;
     let mut suggested_windows: Vec<(i64, i64)> = Vec::new();
 
@@ -188,7 +189,7 @@ pub async fn run_peer_worker(
                             // ingest): rollback refunds the batch's charges,
                             // and dedup is recorded only after commit.
                             let tx = c.unchecked_transaction()?;
-                            let mut stored_ids: Vec<[u8; 32]> = Vec::new();
+                            let mut stored_ids: Vec<EventId> = Vec::new();
                             for ev_val in events_to_ingest {
                                 let Ok(bytes) = serde_json::to_vec(&ev_val) else {
                                     continue;
@@ -297,8 +298,7 @@ pub async fn run_peer_worker(
                                     super::range::fetch_event_ids_in_range(c, now, start, end, 100)
                                 {
                                     for id in local_ids {
-                                        let hex_id = hex::encode(id);
-                                        if !known_hex_set.contains(&hex_id) {
+                                        if !known_hex_set.contains(&id.to_hex()) {
                                             needed.push(id);
                                         }
                                     }
@@ -382,7 +382,7 @@ pub async fn run_peer_worker(
                                         break;
                                     }
                                     Ok(crate::store::blobs::Install::NotEncrypted) => {
-                                        tracing::warn!(peer = %peer_url, hash = %item.hash_hex, "peer served non-encrypted blob; refused");
+                                        tracing::warn!(peer = %peer_url, hash = %item.hash, "peer served non-encrypted blob; refused");
                                         let h = item.hash;
                                         let _ = state
                                             .db
@@ -399,7 +399,7 @@ pub async fn run_peer_worker(
                                             .await;
                                     }
                                     Err(e) => {
-                                        tracing::warn!(peer = %peer_url, hash = %item.hash_hex, error = %e, "install downloaded blob failed");
+                                        tracing::warn!(peer = %peer_url, hash = %item.hash, error = %e, "install downloaded blob failed");
                                         let h = item.hash;
                                         let _ = state
                                             .db
@@ -411,7 +411,7 @@ pub async fn run_peer_worker(
                                 }
                             }
                             Err(e) => {
-                                tracing::warn!(peer = %peer_url, hash = %item.hash_hex, error = %e, "blob download failed");
+                                tracing::warn!(peer = %peer_url, hash = %item.hash, error = %e, "blob download failed");
                                 let h = item.hash;
                                 let _ = state
                                     .db
@@ -427,7 +427,7 @@ pub async fn run_peer_worker(
                 // are decoded and used; anything else is skipped, never
                 // interpreted as a path.
                 for missing_hex in blob_hashes.iter().take(2) {
-                    let Some(hash) = super::blob::parse_peer_hash(missing_hex) else {
+                    let Ok(hash) = BlobHash::from_hex_lenient(missing_hex) else {
                         tracing::warn!(peer = %peer_url, hash = %missing_hex, "peer suggested a malformed blob hash; skipping");
                         continue;
                     };
@@ -490,7 +490,7 @@ mod tests {
         key: &SigningKey,
         collection: &str,
         now: i64,
-    ) -> (serde_json::Value, [u8; 32]) {
+    ) -> (serde_json::Value, EventId) {
         let created_at = now - 10;
         let expires_at = now + 3600;
         let owner = format!("ed25519:{}", hex::encode(key.verifying_key().to_bytes()));
@@ -510,7 +510,7 @@ mod tests {
             "id": hex::encode(digest),
             "sig": hex::encode(sig.to_bytes()),
         });
-        (val, digest)
+        (val, EventId::new(digest))
     }
 
     #[test]
@@ -603,7 +603,7 @@ mod tests {
         let ev_id_copy = event_id;
         state_a
             .db
-            .write(move |c| c.execute("DELETE FROM events WHERE id = ?1", [&ev_id_copy[..]]))
+            .write(move |c| c.execute("DELETE FROM events WHERE id = ?1", [ev_id_copy]))
             .await
             .unwrap();
 

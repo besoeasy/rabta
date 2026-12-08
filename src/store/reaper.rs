@@ -5,6 +5,7 @@ use rusqlite::{Connection, OptionalExtension};
 
 use crate::config::Config;
 use crate::db::Db;
+use crate::types::{EventId, Timestamp};
 
 /// Periodic maintenance cadence. The startup pass runs immediately; after
 /// that, idle nodes still reclaim expired data without waiting an hour.
@@ -97,11 +98,6 @@ pub fn record_unclaimed_eviction(blobs: u64, bytes: u64) {
     add(&COUNTERS.unclaimed_bytes_reclaimed, bytes);
 }
 
-/// Decode a stored 32-byte id without panicking on a malformed row.
-fn id32(v: &[u8]) -> Option<[u8; 32]> {
-    v.try_into().ok()
-}
-
 /// A failed eviction query must refuse the write, never panic the request.
 fn eviction_error(e: rusqlite::Error) -> crate::error::ApiError {
     tracing::error!(error = %e, "eviction query failed");
@@ -123,13 +119,13 @@ fn eviction_error(e: rusqlite::Error) -> crate::error::ApiError {
 /// combined budget.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EventVictim {
-    pub id: [u8; 32],
+    pub id: EventId,
     /// Envelope bytes charged to the budget.
     pub envelope_size: i64,
     /// Live blob bytes that become uncharged when this event is deleted.
     pub blob_bytes: i64,
-    pub created_at: i64,
-    pub expires_at: i64,
+    pub created_at: Timestamp,
+    pub expires_at: Timestamp,
 }
 
 impl EventVictim {
@@ -141,7 +137,7 @@ impl EventVictim {
     /// Original TTL in whole hours (minimum 1). Used by eviction weighting so
     /// long-retained, large events carry the most storage-time burden.
     pub fn ttl_hours(&self) -> i64 {
-        ((self.expires_at - self.created_at) / 3600).max(1)
+        ((self.expires_at.get() - self.created_at.get()) / 3600).max(1)
     }
 
     /// Storage-time burden: reclaimable bytes * TTL hours. Higher means evict
@@ -205,7 +201,7 @@ pub fn event_victims(c: &Connection, cfg: &Config) -> rusqlite::Result<Vec<Event
     let mut victims = Vec::new();
     while let Some(r) = rows.next()? {
         let id_raw: Vec<u8> = r.get(0)?;
-        let Some(id) = id32(&id_raw) else {
+        let Some(id) = EventId::from_slice(&id_raw) else {
             tracing::warn!(
                 len = id_raw.len(),
                 "skipping event row with a malformed id during eviction"
@@ -268,7 +264,7 @@ fn next_event_victim(c: &Connection, cfg: &Config) -> rusqlite::Result<Option<Ev
         return Ok(None);
     };
     let id_raw: Vec<u8> = r.get(0)?;
-    let Some(id) = id32(&id_raw) else {
+    let Some(id) = EventId::from_slice(&id_raw) else {
         tracing::warn!(
             len = id_raw.len(),
             "skipping event row with a malformed id during eviction"
@@ -302,13 +298,13 @@ pub struct EvictionSummary {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LargestEventCandidate {
-    pub id: String,
+    pub id: EventId,
     pub collection: String,
     pub envelope_bytes: i64,
     pub blob_bytes: i64,
     pub reclaimable_bytes: i64,
-    pub created_at: i64,
-    pub expires_at: i64,
+    pub created_at: Timestamp,
+    pub expires_at: Timestamp,
     pub ttl_hours: i64,
     pub weight: i64,
 }
@@ -384,7 +380,7 @@ fn largest_event_candidate(
                     ((e.size + {sole}) * MAX((e.expires_at - e.created_at) / 3600, 1)) AS weight
                FROM events e{where_clause}
          )
-         SELECT lower(hex(id)), collection, envelope_bytes, blob_bytes, reclaimable_bytes,
+         SELECT id, collection, envelope_bytes, blob_bytes, reclaimable_bytes,
                 created_at, expires_at, ttl_hours, weight
            FROM victims
           ORDER BY weight DESC, reclaimable_bytes DESC, expires_at ASC, created_at ASC, id ASC
@@ -456,7 +452,7 @@ fn event_evict_to(c: &Connection, cfg: &Config, target: i64) -> rusqlite::Result
             break;
         };
         tracing::debug!(
-            id = %hex::encode(victim.id),
+            id = %victim.id,
             envelope = victim.envelope_size,
             blobs = victim.blob_bytes,
             footprint = victim.footprint(),
@@ -773,13 +769,13 @@ pub fn sweep_once(c: &Connection, cfg: &Config) -> rusqlite::Result<EvictionStat
     let mut out = EvictionStats::default();
     let now_n = now();
 
-    let mut ids: Vec<[u8; 32]> = Vec::new();
+    let mut ids: Vec<EventId> = Vec::new();
     {
         let mut stmt = c.prepare("SELECT id FROM events WHERE expires_at <= ?1")?;
         let mut rows = stmt.query([now_n])?;
         while let Some(r) = rows.next()? {
             let id_raw: Vec<u8> = r.get(0)?;
-            let Some(id) = id32(&id_raw) else {
+            let Some(id) = EventId::from_slice(&id_raw) else {
                 tracing::warn!(
                     len = id_raw.len(),
                     "skipping expired event with a malformed id"
@@ -880,6 +876,7 @@ pub async fn reaper_tick(db: &Db, cfg: Config) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::BlobHash;
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -1234,7 +1231,11 @@ mod tests {
             .unwrap();
         assert_eq!(
             victims.iter().map(|v| v.id).collect::<Vec<_>>(),
-            vec![[2u8; 32], [1u8; 32], [3u8; 32]],
+            vec![
+                EventId::new([2u8; 32]),
+                EventId::new([1u8; 32]),
+                EventId::new([3u8; 32])
+            ],
             "victims were not ranked by envelope + sole-claimed blob bytes"
         );
         assert_eq!(victims[1].blob_bytes, 100);
@@ -1279,7 +1280,11 @@ mod tests {
         );
         assert_eq!(
             victims.iter().map(|v| v.id).collect::<Vec<_>>(),
-            vec![[1u8; 32], [2u8; 32], [3u8; 32]],
+            vec![
+                EventId::new([1u8; 32]),
+                EventId::new([2u8; 32]),
+                EventId::new([3u8; 32])
+            ],
             "shared-blob events were not ranked by envelope size"
         );
 
@@ -1314,7 +1319,11 @@ mod tests {
             .unwrap();
         assert_eq!(
             victims.iter().map(|v| v.id).collect::<Vec<_>>(),
-            vec![[1u8; 32], [2u8; 32], [3u8; 32]],
+            vec![
+                EventId::new([1u8; 32]),
+                EventId::new([2u8; 32]),
+                EventId::new([3u8; 32])
+            ],
             "expected weight order: 7200, then tie weight 100 by larger footprint first"
         );
         assert_eq!(victims[0].eviction_weight(), 7200);
@@ -1363,13 +1372,13 @@ mod tests {
         assert_eq!(
             summary.largest_event,
             Some(LargestEventCandidate {
-                id: hex::encode([1u8; 32]),
+                id: EventId::new([1u8; 32]),
                 collection: "c".into(),
                 envelope_bytes: 10,
                 blob_bytes: 100,
                 reclaimable_bytes: 110,
-                created_at: 1,
-                expires_at: 9_999_999_999,
+                created_at: Timestamp::new(1),
+                expires_at: Timestamp::new(9_999_999_999),
                 ttl_hours: 2_777_777,
                 weight: 305_555_470,
             })
@@ -1726,7 +1735,11 @@ mod tests {
                      VALUES (?1, 8, ?2, 9999999999)",
                     rusqlite::params![&hash[..], stored_at],
                 )?;
-                std::fs::write(crate::store::blobs::blob_path(&dir2, &hash), [0u8; 8]).unwrap();
+                std::fs::write(
+                    crate::store::blobs::blob_path(&dir2, &BlobHash::new(hash)),
+                    [0u8; 8],
+                )
+                .unwrap();
             }
             crate::db::bump_counters(c, 0, 16, 0)?;
             sweep_once(c, &cfg2)?;
@@ -1750,8 +1763,8 @@ mod tests {
             .await;
         assert_eq!(old_row, 0, "the sweep did not evict the oldest orphan");
         assert_eq!(new_row, 1, "the sweep over-evicted past the cap");
-        assert!(!crate::store::blobs::blob_path(&dir, &old).exists());
-        assert!(crate::store::blobs::blob_path(&dir, &new).exists());
+        assert!(!crate::store::blobs::blob_path(&dir, &BlobHash::new(old)).exists());
+        assert!(crate::store::blobs::blob_path(&dir, &BlobHash::new(new)).exists());
 
         drop(db);
         let _ = std::fs::remove_dir_all(&dir);

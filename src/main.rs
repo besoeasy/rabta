@@ -10,6 +10,7 @@ mod identity;
 mod store;
 mod sync;
 mod telemetry;
+mod types;
 
 use std::future::IntoFuture;
 use std::net::SocketAddr;
