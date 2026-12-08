@@ -23,6 +23,12 @@ fn parse_hash(s: &str) -> ApiResult<[u8; 32]> {
 
 const BLOB_CACHE_CONTROL: &str = "public, max-age=3600";
 
+/// Stream chunk size for blob bodies. `ReaderStream::new` defaults to 4 KiB,
+/// and every chunk is one `spawn_blocking` read of at most that size plus one
+/// socket write: 1 GiB would cost ~262k task round trips. 256 KiB cuts that by
+/// 64x for one buffer per in-flight response (100 concurrent streams = 25 MiB).
+const BLOB_STREAM_CHUNK: usize = 256 * 1024;
+
 async fn get_row(n: &AppState, hash: &[u8; 32], now: i64) -> ApiResult<Option<(i64, i64)>> {
     let h = *hash;
     let row =
@@ -188,7 +194,10 @@ async fn local_response(
                 return Err(ApiError::internal(format!("seek: {e}")));
             }
             let reader = AsyncReadExt::take(file, to - from + 1);
-            Body::from_stream(tokio_util::io::ReaderStream::new(reader))
+            Body::from_stream(tokio_util::io::ReaderStream::with_capacity(
+                reader,
+                BLOB_STREAM_CHUNK,
+            ))
         } else {
             // unsatisfiable/ignored range → 200 full body (contract simplification)
             use tokio::io::AsyncSeekExt;
@@ -196,13 +205,19 @@ async fn local_response(
             builder = builder
                 .status(StatusCode::OK)
                 .header(header::CONTENT_LENGTH, size.to_string());
-            Body::from_stream(tokio_util::io::ReaderStream::new(file))
+            Body::from_stream(tokio_util::io::ReaderStream::with_capacity(
+                file,
+                BLOB_STREAM_CHUNK,
+            ))
         }
     } else {
         builder = builder
             .status(StatusCode::OK)
             .header(header::CONTENT_LENGTH, size.to_string());
-        Body::from_stream(tokio_util::io::ReaderStream::new(file))
+        Body::from_stream(tokio_util::io::ReaderStream::with_capacity(
+            file,
+            BLOB_STREAM_CHUNK,
+        ))
     };
 
     builder
