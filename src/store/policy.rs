@@ -21,6 +21,12 @@ pub const MAX_POLICY_RULES: usize = 16;
 pub const MAX_FIELD_VALUES: usize = 32;
 /// Maximum bytes of one collection or label glob.
 const MAX_PATTERN_BYTES: usize = 256;
+/// Seconds in one day, for the day-valued range fields.
+const SECONDS_PER_DAY: i64 = 86400;
+/// Maximum value of a size bound: no envelope can exceed this.
+const MAX_SIZE_BOUND: i64 = crate::db::MAX_ENVELOPE as i64;
+/// Maximum value of a day bound: no event lives longer than this.
+const MAX_DAY_BOUND: i64 = crate::db::MAX_TTL_SECONDS / SECONDS_PER_DAY;
 
 /// One rule: every field present must match. A positive field's list matches
 /// when at least one pattern matches; a negated field's list matches when none
@@ -41,6 +47,15 @@ pub struct PolicyRule {
     not_collections: Vec<String>,
     /// Label glob patterns to exclude: the event must own none of them.
     not_labels: Vec<String>,
+    /// Envelope-size bounds in bytes.
+    min_size: Option<i64>,
+    max_size: Option<i64>,
+    /// Age bounds in days: `older_than_days` caps it, `newer_than_days` floors it.
+    older_than_days: Option<i64>,
+    newer_than_days: Option<i64>,
+    /// Original-TTL bounds in days (`expires_at - created_at`).
+    min_ttl_days: Option<i64>,
+    max_ttl_days: Option<i64>,
 }
 
 impl PolicyRule {
@@ -52,6 +67,12 @@ impl PolicyRule {
             && self.not_owners.is_empty()
             && self.not_collections.is_empty()
             && self.not_labels.is_empty()
+            && self.min_size.is_none()
+            && self.max_size.is_none()
+            && self.older_than_days.is_none()
+            && self.newer_than_days.is_none()
+            && self.min_ttl_days.is_none()
+            && self.max_ttl_days.is_none()
     }
 }
 
@@ -118,21 +139,28 @@ impl PolicyRules {
 
     /// SQL `WHERE` fragment excluding policy-matching records for the events table
     /// row aliased `alias`: `WHERE NOT (<any policy rule matches>)`, with
-    /// plain `?` holes. `None` when no rules are configured.
-    pub fn exclusion_where(&self, alias: &str) -> Option<(String, Vec<rusqlite::types::Value>)> {
-        let (frag, params) = self.rule_clause(alias, false, 1)?;
+    /// plain `?` holes. `now` is the Unix time age bounds are evaluated at.
+    /// `None` when no rules are configured.
+    pub fn exclusion_where(
+        &self,
+        alias: &str,
+        now: i64,
+    ) -> Option<(String, Vec<rusqlite::types::Value>)> {
+        let (frag, params) = self.rule_clause(alias, false, 1, now)?;
         Some((format!("WHERE NOT ({frag})"), params))
     }
 
     /// SQL fragment matching any policy rule for the aliased events row,
     /// or `None` when no rules are configured. `numbered` emits `?N` holes
     /// starting at `first_index` (statements that bind other params first);
-    /// plain `?` holes otherwise.
+    /// plain `?` holes otherwise. `now` is the Unix time age bounds are
+    /// evaluated at.
     pub fn rule_clause(
         &self,
         alias: &str,
         numbered: bool,
         first_index: usize,
+        now: i64,
     ) -> Option<(String, Vec<rusqlite::types::Value>)> {
         if self.rules.is_empty() {
             return None;
@@ -141,7 +169,7 @@ impl PolicyRules {
         let mut or_terms = Vec::with_capacity(self.rules.len());
         let mut params = Vec::new();
         for rule in &self.rules {
-            let (frag, mut owned) = rule.fragment(alias, numbered, &mut counter);
+            let (frag, mut owned) = rule.fragment(alias, numbered, &mut counter, now);
             params.append(&mut owned);
             or_terms.push(frag);
         }
@@ -150,14 +178,16 @@ impl PolicyRules {
 }
 
 impl PolicyRule {
-    /// Per-rule predicate: positive fields AND negated fields, each part a
-    /// list-OR expression (`NOT (...)` for the negations); holes bind in field
-    /// order: owner, collection, labels, then the negations.
+    /// Per-rule predicate: positive fields AND negated fields AND numeric
+    /// bounds, each part a list-OR expression (`NOT (...)` for the
+    /// negations); holes bind in field order: owner, collection, labels, the
+    /// negations, then size, age and TTL bounds.
     fn fragment(
         &self,
         alias: &str,
         numbered: bool,
         counter: &mut usize,
+        now: i64,
     ) -> (String, Vec<rusqlite::types::Value>) {
         let mut params = Vec::new();
         let mut parts: Vec<String> = Vec::new();
@@ -256,6 +286,50 @@ impl PolicyRule {
             ));
         }
 
+        // Numeric bounds. Age is evaluated against `now`; a day bound becomes
+        // a Unix-time threshold bound as a parameter so the SQL stays
+        // deterministic.
+        if let Some(min) = self.min_size {
+            parts.push(format!("{alias}.size >= {}", next_hole(numbered, counter)));
+            params.push(rusqlite::types::Value::Integer(min));
+        }
+        if let Some(max) = self.max_size {
+            parts.push(format!("{alias}.size <= {}", next_hole(numbered, counter)));
+            params.push(rusqlite::types::Value::Integer(max));
+        }
+        if let Some(days) = self.older_than_days {
+            parts.push(format!(
+                "{alias}.created_at <= {}",
+                next_hole(numbered, counter)
+            ));
+            params.push(rusqlite::types::Value::Integer(
+                now - days * SECONDS_PER_DAY,
+            ));
+        }
+        if let Some(days) = self.newer_than_days {
+            parts.push(format!(
+                "{alias}.created_at >= {}",
+                next_hole(numbered, counter)
+            ));
+            params.push(rusqlite::types::Value::Integer(
+                now - days * SECONDS_PER_DAY,
+            ));
+        }
+        if let Some(days) = self.min_ttl_days {
+            parts.push(format!(
+                "({alias}.expires_at - {alias}.created_at) >= {}",
+                next_hole(numbered, counter)
+            ));
+            params.push(rusqlite::types::Value::Integer(days * SECONDS_PER_DAY));
+        }
+        if let Some(days) = self.max_ttl_days {
+            parts.push(format!(
+                "({alias}.expires_at - {alias}.created_at) <= {}",
+                next_hole(numbered, counter)
+            ));
+            params.push(rusqlite::types::Value::Integer(days * SECONDS_PER_DAY));
+        }
+
         // A rule with no fields matches every record; `1` keeps the SQL valid.
         if parts.is_empty() {
             parts.push("1".to_string());
@@ -299,20 +373,32 @@ enum Wildcard {
 }
 
 /// Parse one rule object; allowed fields are the positive `owner`,
-/// `collection`, `labels` and the negated `not_owner`, `not_collection`,
-/// `not_labels`.
+/// `collection`, `labels`, the negated `not_owner`, `not_collection`,
+/// `not_labels`, and the numeric bounds `min_size`, `max_size`,
+/// `older_than_days`, `newer_than_days`, `min_ttl_days`, `max_ttl_days`.
 fn parse_rule(raw: &Json) -> Result<PolicyRule, String> {
     let obj = raw.as_object().ok_or("each rule must be a JSON object")?;
     if let Some(extra) = obj.keys().find(|k| {
         !matches!(
             k.as_str(),
-            "owner" | "collection" | "labels" | "not_owner" | "not_collection" | "not_labels"
+            "owner"
+                | "collection"
+                | "labels"
+                | "not_owner"
+                | "not_collection"
+                | "not_labels"
+                | "min_size"
+                | "max_size"
+                | "older_than_days"
+                | "newer_than_days"
+                | "min_ttl_days"
+                | "max_ttl_days"
         )
     }) {
         return Err(format!("unknown field `{extra}`"));
     }
 
-    Ok(PolicyRule {
+    let rule = PolicyRule {
         owners: parse_owner_list(obj.get("owner"), "owner", Wildcard::Allow)?,
         collections: parse_pattern_list(obj.get("collection"), "collection", Wildcard::Allow)?,
         labels: parse_pattern_list(obj.get("labels"), "labels", Wildcard::Allow)?,
@@ -323,7 +409,52 @@ fn parse_rule(raw: &Json) -> Result<PolicyRule, String> {
             Wildcard::Reject,
         )?,
         not_labels: parse_pattern_list(obj.get("not_labels"), "not_labels", Wildcard::Reject)?,
-    })
+        min_size: parse_bound(obj.get("min_size"), "min_size", MAX_SIZE_BOUND)?,
+        max_size: parse_bound(obj.get("max_size"), "max_size", MAX_SIZE_BOUND)?,
+        older_than_days: parse_bound(obj.get("older_than_days"), "older_than_days", MAX_DAY_BOUND)?,
+        newer_than_days: parse_bound(obj.get("newer_than_days"), "newer_than_days", MAX_DAY_BOUND)?,
+        min_ttl_days: parse_bound(obj.get("min_ttl_days"), "min_ttl_days", MAX_DAY_BOUND)?,
+        max_ttl_days: parse_bound(obj.get("max_ttl_days"), "max_ttl_days", MAX_DAY_BOUND)?,
+    };
+
+    if let (Some(min), Some(max)) = (rule.min_size, rule.max_size)
+        && min > max
+    {
+        return Err(format!("`min_size` ({min}) must be <= `max_size` ({max})"));
+    }
+    if let (Some(min), Some(max)) = (rule.min_ttl_days, rule.max_ttl_days)
+        && min > max
+    {
+        return Err(format!(
+            "`min_ttl_days` ({min}) must be <= `max_ttl_days` ({max})"
+        ));
+    }
+    // `newer_than_days` is the minimum age, `older_than_days` the maximum.
+    if let (Some(newest), Some(oldest)) = (rule.newer_than_days, rule.older_than_days)
+        && newest > oldest
+    {
+        return Err(format!(
+            "`newer_than_days` ({newest}) must be <= `older_than_days` ({oldest})"
+        ));
+    }
+    Ok(rule)
+}
+
+/// One positive integer bound; values above `max` refuse boot.
+fn parse_bound(raw: Option<&Json>, field: &str, max: i64) -> Result<Option<i64>, String> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let n = raw
+        .as_i64()
+        .ok_or_else(|| format!("`{field}` must be an integer"))?;
+    if n <= 0 {
+        return Err(format!("`{field}` must be positive"));
+    }
+    if n > max {
+        return Err(format!("`{field}` exceeds {max}"));
+    }
+    Ok(Some(n))
 }
 
 /// Owner entries are `*` or `ed25519:<64-hex>` — the protocol's wire format,
@@ -483,6 +614,9 @@ impl PolicyRule {
 mod tests {
     use super::*;
 
+    /// Fixed Unix time for deterministic age bounds.
+    const NOW: i64 = 2_000_000_000;
+
     fn key_hex(seed: u8) -> String {
         let sk = ed25519_dalek::SigningKey::from_bytes(&[seed; 32]);
         hex::encode(sk.verifying_key().to_bytes())
@@ -569,7 +703,7 @@ mod tests {
         assert!(PolicyRules::parse(r#"{"rules":[]}"#).unwrap().is_empty());
         let everything = PolicyRules::parse(r#"{"rules":[{},{},{}]}"#).unwrap();
         assert_eq!(everything.rule_count(), 3);
-        assert!(everything.rule_clause("e", false, 1).is_some());
+        assert!(everything.rule_clause("e", false, 1, NOW).is_some());
         assert!(everything.matches_everything());
     }
 
@@ -661,8 +795,8 @@ mod tests {
     #[test]
     fn clause_is_none_without_rules() {
         let empty = PolicyRules::default();
-        assert!(empty.rule_clause("e", false, 1).is_none());
-        assert!(empty.exclusion_where("e").is_none());
+        assert!(empty.rule_clause("e", false, 1, NOW).is_none());
+        assert!(empty.exclusion_where("e", NOW).is_none());
     }
 
     #[test]
@@ -677,6 +811,162 @@ mod tests {
         assert!(!n.matches_everything());
         let y = PolicyRules::parse(r#"{"rules":[{"collection":["*"]}]}"#).unwrap();
         assert!(y.matches_everything());
+    }
+
+    #[test]
+    fn numeric_bounds_parse_and_validate() {
+        let rules = PolicyRules::parse(
+            r#"{"rules":[{"min_size":1024,"max_size":50000,
+                          "older_than_days":30,"newer_than_days":1,
+                          "min_ttl_days":2,"max_ttl_days":7}]}"#,
+        )
+        .unwrap();
+        let rule = &rules.rules[0];
+        assert_eq!(rule.min_size, Some(1024));
+        assert_eq!(rule.max_size, Some(50000));
+        assert_eq!(rule.older_than_days, Some(30));
+        assert_eq!(rule.newer_than_days, Some(1));
+        assert_eq!(rule.min_ttl_days, Some(2));
+        assert_eq!(rule.max_ttl_days, Some(7));
+        assert!(!rules.matches_everything());
+
+        // Type and sign are strict.
+        for bad in [
+            r#"{"min_size":0}"#,
+            r#"{"min_size":-1}"#,
+            r#"{"max_size":1.5}"#,
+            r#"{"older_than_days":"30"}"#,
+            r#"{"newer_than_days":null}"#,
+            r#"{"min_ttl_days":true}"#,
+        ] {
+            let payload = format!(r#"{{"rules":[{bad}]}}"#);
+            assert!(PolicyRules::parse(&payload).is_err(), "{bad}");
+        }
+
+        // Inverted pairs refuse boot.
+        for bad in [
+            r#"{"min_size":10,"max_size":5}"#,
+            r#"{"min_ttl_days":10,"max_ttl_days":5}"#,
+            // newer_than_days is the minimum age, older_than_days the maximum.
+            r#"{"newer_than_days":10,"older_than_days":5}"#,
+        ] {
+            let payload = format!(r#"{{"rules":[{bad}]}}"#);
+            let e = PolicyRules::parse(&payload).unwrap_err();
+            assert!(e.contains("must be <="), "{bad}: {e}");
+        }
+
+        // Caps: the envelope and TTL limits of the protocol.
+        assert!(PolicyRules::parse(r#"{"rules":[{"min_size":100001}]}"#).is_err());
+        assert!(PolicyRules::parse(r#"{"rules":[{"older_than_days":401}]}"#).is_err());
+        assert!(PolicyRules::parse(r#"{"rules":[{"min_size":100000}]}"#).is_ok());
+        assert!(PolicyRules::parse(r#"{"rules":[{"older_than_days":400}]}"#).is_ok());
+    }
+
+    #[test]
+    fn numeric_semantics_in_sql() {
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        c.execute_batch(
+            "CREATE TABLE events (
+                 id INTEGER PRIMARY KEY,
+                 size INTEGER NOT NULL,
+                 created_at INTEGER NOT NULL,
+                 expires_at INTEGER NOT NULL
+             );",
+        )
+        .unwrap();
+        let day = 86400;
+        // (id, size, age in days, original TTL in days)
+        let rows = [
+            (1, 1000, 10, 5),
+            (2, 5000, 40, 30),
+            (3, 2000, 2, 400),
+            (4, 100, 30, 10), // exact 30-day boundary
+        ];
+        {
+            let mut ins = c
+                .prepare(
+                    "INSERT INTO events (id, size, created_at, expires_at) VALUES (?1, ?2, ?3, ?4)",
+                )
+                .unwrap();
+            for (id, size, age_days, ttl_days) in rows {
+                let created = NOW - age_days * day;
+                ins.execute(rusqlite::params![
+                    id,
+                    size,
+                    created,
+                    created + ttl_days * day
+                ])
+                .unwrap();
+            }
+        }
+        let ids = |rules: &PolicyRules| -> Vec<i64> {
+            let (frag, params) = rules.rule_clause("e", false, 1, NOW).unwrap();
+            let mut stmt = c
+                .prepare(&format!(
+                    "SELECT id FROM events e WHERE ({frag}) ORDER BY id"
+                ))
+                .unwrap();
+            stmt.query_map(rusqlite::params_from_iter(params.iter()), |r| r.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<i64>>>()
+                .unwrap()
+        };
+        let parse = |json: &str| PolicyRules::parse(json).unwrap();
+
+        assert_eq!(ids(&parse(r#"{"rules":[{"min_size":2000}]}"#)), vec![2, 3]);
+        assert_eq!(ids(&parse(r#"{"rules":[{"max_size":1000}]}"#)), vec![1, 4]);
+        // Boundaries are inclusive.
+        assert_eq!(
+            ids(&parse(r#"{"rules":[{"older_than_days":30}]}"#)),
+            vec![2, 4]
+        );
+        assert_eq!(
+            ids(&parse(r#"{"rules":[{"newer_than_days":10}]}"#)),
+            vec![1, 3]
+        );
+        assert_eq!(
+            ids(&parse(
+                r#"{"rules":[{"min_ttl_days":10,"max_ttl_days":30}]}"#
+            )),
+            vec![2, 4]
+        );
+        // Bounds AND together.
+        assert_eq!(
+            ids(&parse(
+                r#"{"rules":[{"min_size":1000,"older_than_days":20}]}"#
+            )),
+            vec![2]
+        );
+    }
+
+    #[test]
+    fn sql_clause_orders_numeric_params_after_identity() {
+        let rules = PolicyRules::parse(&format!(
+            r#"{{"rules":[{{"owner":["ed25519:{k}"],"min_size":10,"max_size":20,
+                          "older_than_days":3,"newer_than_days":2,
+                          "min_ttl_days":1,"max_ttl_days":5}}]}}"#,
+            k = key_hex(6)
+        ))
+        .unwrap();
+        let (frag, params) = rules.rule_clause("e", true, 5, NOW).unwrap();
+        assert!(frag.contains("e.owner IN (?5)"), "{frag}");
+        assert!(frag.contains("e.size >= ?6"), "{frag}");
+        assert!(frag.contains("e.size <= ?7"), "{frag}");
+        assert!(frag.contains("e.created_at <= ?8"), "{frag}");
+        assert!(frag.contains("e.created_at >= ?9"), "{frag}");
+        assert!(
+            frag.contains("(e.expires_at - e.created_at) >= ?10"),
+            "{frag}"
+        );
+        assert!(
+            frag.contains("(e.expires_at - e.created_at) <= ?11"),
+            "{frag}"
+        );
+        assert_eq!(params.len(), 7);
+        // Age thresholds are bound relative to `now`, not computed in SQL.
+        assert_eq!(params[3], rusqlite::types::Value::Integer(NOW - 3 * 86400));
+        assert_eq!(params[4], rusqlite::types::Value::Integer(NOW - 2 * 86400));
+        assert_eq!(params[6], rusqlite::types::Value::Integer(5 * 86400));
     }
 
     #[test]
@@ -718,7 +1008,7 @@ mod tests {
             k2 = key_hex(3)
         ))
         .unwrap();
-        let (frag, params) = rules.rule_clause("e", true, 5).unwrap();
+        let (frag, params) = rules.rule_clause("e", true, 5, NOW).unwrap();
         assert!(frag.contains("e.owner IN (?5)"), "{frag}");
         assert!(
             frag.contains(r#"e.collection LIKE ?6 ESCAPE '\'"#),
@@ -774,7 +1064,7 @@ mod tests {
             }
         }
         let ids = |rules: PolicyRules| -> Vec<i64> {
-            let (frag, params) = rules.rule_clause("e", false, 1).unwrap();
+            let (frag, params) = rules.rule_clause("e", false, 1, NOW).unwrap();
             let mut stmt = c
                 .prepare(&format!(
                     "SELECT id FROM events e WHERE ({frag}) ORDER BY id"

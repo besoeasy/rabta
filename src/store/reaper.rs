@@ -184,18 +184,19 @@ const SOLE_CLAIMED_BLOB_BYTES: &str = "COALESCE((
 /// a time via [`next_event_victim`] and reports via [`largest_event_candidate`].
 #[cfg(test)]
 pub fn event_victims(c: &Connection, cfg: &Config) -> rusqlite::Result<Vec<EventVictim>> {
+    let now = now();
     let sql = format!(
         "SELECT e.id, e.size, e.created_at, e.expires_at, {}
            FROM events e{}",
         SOLE_CLAIMED_BLOB_BYTES,
         cfg.policy
-            .exclusion_where("e")
+            .exclusion_where("e", now)
             .map(|(w, _)| format!(" {w}"))
             .unwrap_or_default()
     );
     let params: Vec<rusqlite::types::Value> = cfg
         .policy
-        .rule_clause("e", false, 1)
+        .rule_clause("e", false, 1, now)
         .map(|(_, p)| p)
         .unwrap_or_default();
 
@@ -236,6 +237,7 @@ pub fn event_victims(c: &Connection, cfg: &Config) -> rusqlite::Result<Vec<Event
 /// `event_victims`. Recomputed per deletion so a blob that becomes
 /// sole-claimed by a surviving event is reflected immediately.
 fn next_event_victim(c: &Connection, cfg: &Config) -> rusqlite::Result<Option<EventVictim>> {
+    let now = now();
     let sql = format!(
         "WITH victims AS (
              SELECT e.id, e.size AS envelope_size, e.created_at, e.expires_at,
@@ -250,14 +252,14 @@ fn next_event_victim(c: &Connection, cfg: &Config) -> rusqlite::Result<Option<Ev
           ORDER BY weight DESC, footprint DESC, expires_at ASC, created_at ASC, id ASC
           LIMIT 1",
         sole = SOLE_CLAIMED_BLOB_BYTES,
-        where_clause = match cfg.policy.exclusion_where("e") {
+        where_clause = match cfg.policy.exclusion_where("e", now) {
             Some((w, _)) => format!(" {w} AND length(e.id) = 32"),
             None => " WHERE length(e.id) = 32".to_string(),
         }
     );
     let params: Vec<rusqlite::types::Value> = cfg
         .policy
-        .rule_clause("e", false, 1)
+        .rule_clause("e", false, 1, now)
         .map(|(_, p)| p)
         .unwrap_or_default();
     let mut stmt = c.prepare(&sql)?;
@@ -320,6 +322,7 @@ impl EvictionSummary {
 
 /// Summarize the current eviction candidates in one scan.
 pub fn eviction_summary(c: &Connection, cfg: &Config) -> rusqlite::Result<EvictionSummary> {
+    let now = now();
     let sql = format!(
         "WITH victims AS (
              SELECT e.size AS envelope_size,
@@ -333,14 +336,14 @@ pub fn eviction_summary(c: &Connection, cfg: &Config) -> rusqlite::Result<Evicti
         sole = SOLE_CLAIMED_BLOB_BYTES,
         where_clause = cfg
             .policy
-            .exclusion_where("e")
+            .exclusion_where("e", now)
             .map(|(w, _)| format!(" {w}"))
             .unwrap_or_default()
     );
 
     let params: Vec<rusqlite::types::Value> = cfg
         .policy
-        .rule_clause("e", false, 1)
+        .rule_clause("e", false, 1, now)
         .map(|(_, p)| p)
         .unwrap_or_default();
     let (candidates, envelope_bytes, footprint_bytes) =
@@ -371,6 +374,7 @@ fn largest_event_candidate(
     c: &Connection,
     cfg: &Config,
 ) -> rusqlite::Result<Option<LargestEventCandidate>> {
+    let now = now();
     let sql = format!(
         "WITH victims AS (
              SELECT e.id, e.collection, e.size AS envelope_bytes, e.created_at, e.expires_at,
@@ -388,13 +392,13 @@ fn largest_event_candidate(
         sole = SOLE_CLAIMED_BLOB_BYTES,
         where_clause = cfg
             .policy
-            .exclusion_where("e")
+            .exclusion_where("e", now)
             .map(|(w, _)| format!(" {w}"))
             .unwrap_or_default()
     );
     let params: Vec<rusqlite::types::Value> = cfg
         .policy
-        .rule_clause("e", false, 1)
+        .rule_clause("e", false, 1, now)
         .map(|(_, p)| p)
         .unwrap_or_default();
     c.query_row(&sql, rusqlite::params_from_iter(params.iter()), |r| {
@@ -570,9 +574,10 @@ pub fn policy_bytes(c: &Connection, cfg: &Config) -> (i64, i64) {
     if cfg.policy.is_empty() {
         return (0, 0);
     }
+    let now = now();
     // Defensive: `is_empty()` returned above, but never unwrap on the
     // invariant in case policy construction changes.
-    let Some((events_frag, events_params)) = cfg.policy.rule_clause("e", false, 1) else {
+    let Some((events_frag, events_params)) = cfg.policy.rule_clause("e", false, 1, now) else {
         return (0, 0);
     };
     let events = c
@@ -583,7 +588,7 @@ pub fn policy_bytes(c: &Connection, cfg: &Config) -> (i64, i64) {
         )
         .unwrap_or(0);
 
-    let Some((blobs_frag, blobs_params)) = cfg.policy.rule_clause("e2", false, 1) else {
+    let Some((blobs_frag, blobs_params)) = cfg.policy.rule_clause("e2", false, 1, now) else {
         return (events, 0);
     };
     let blobs = c

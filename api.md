@@ -227,6 +227,8 @@ Set variables in the environment or in `/data/config.env` as `KEY=VALUE` lines; 
 
 Fields are optional: `owner`, `collection`, `labels` include, and `not_owner`, `not_collection`, `not_labels` exclude. An omitted or empty field is a no-op; in a positive field `*` matches anything, while in a negated field `*` is refused (it would exclude every record). Within a rule, fields are AND'ed (a negated field excludes anything matching any of its values) and values OR'ed; rules are OR'ed. `*` matches any characters; matching is case-sensitive.
 
+Numeric bounds are also optional and AND with everything else: `min_size` / `max_size` compare envelope bytes, `older_than_days` / `newer_than_days` compare age from `created_at` (evaluated when the query runs), and `min_ttl_days` / `max_ttl_days` compare the original TTL (`expires_at - created_at`). Values are positive integers, bounded by the protocol limits (100,000 bytes, 400 days), and an inverted pair (`min > max`, or `newer_than_days > older_than_days`) refuses boot.
+
 ## Sign and publish
 
 ```js

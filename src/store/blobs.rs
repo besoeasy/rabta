@@ -985,7 +985,7 @@ pub fn blob_pressure_pass_with(
     let mut rule_params: Vec<rusqlite::types::Value> = Vec::new();
     // Numbered holes from `?5` on: a bare `?` would collide with `?1`, which
     // first appears later in the ORDER BY.
-    let pinned = match policy.rule_clause("pe", true, 5) {
+    let pinned = match policy.rule_clause("pe", true, 5, now) {
         None => String::new(),
         Some((frag, params)) => {
             rule_params = params;
