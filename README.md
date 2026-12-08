@@ -17,6 +17,29 @@ Clients ──HTTPS / JSON──┐
 Private backend ────────┘
 ```
 
+## Core concept
+
+Rabta is built from two primitives, and everything else is policy around them.
+
+**Events are signed, immutable facts.** An event is a small JSON envelope: a `collection`, `labels`, timestamps, an `owner` public key, optional blob references, and an opaque `data` object. Its id is the SHA-256 of the canonical envelope, and its `sig` is an Ed25519 signature by the owner over that digest. The node checks the math and stores it; it never interprets `data`. Two identical envelopes are the same event, so publishing is idempotent.
+
+**Blobs are opaque, encrypted bytes.** A blob is any payload wrapped in a `RABTA1` container that the client encrypted before upload. It is addressed by the SHA-256 of its bytes, so it is deduplicated and immutable. The relay validates the container shape but never sees a key.
+
+**Events point at blobs.** An event lists blob hashes in `blobs`, tying metadata to payload: publish the encrypted blob, get its hash, then publish a signed event that references it. Readers filter events by collection, label, owner, or time, and fetch the blobs they need. A blob stays alive while a live event claims it.
+
+**Identity is a keypair, not an account.** Anyone can generate an Ed25519 key and publish under it. A signature proves *who wrote* an event; it does not grant or restrict access. Reads are open to anyone who can reach the node. Access control is a network concern: put the node behind HTTPS and an authenticating proxy.
+
+**The node is a relay, not an app.** It does not know what a "chat message" or "agent memory" is. Your client defines meaning, signs writes, encrypts payloads, verifies what it reads, and retries when a node is unreachable. Nodes replicate events and blobs to each other over signed peer sync, but your app still chooses which node to talk to.
+
+**Storage is bounded and temporary.** Every event carries `expires_at`, and storage pressure evicts the least valuable data first. Rabta is a shared rendezvous point and cache, not a system of record or a backup: keep durable copies elsewhere.
+
+A typical round trip:
+
+1. Client encrypts a payload, uploads it with `PUT /api/v1/blobs`, and receives a hash.
+2. Client builds an envelope referencing that hash, canonicalizes it, signs the digest, and posts it to `/api/v1/events`.
+3. Another client lists or fetches events with `/api/v1/events`, verifies each signature against `owner`, and downloads referenced blobs.
+4. Optionally, nodes sync the same events and blobs to each other so either client can reach any replica.
+
 ## Quick start
 
 ```bash
