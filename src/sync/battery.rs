@@ -159,22 +159,6 @@ pub fn reserve_battery(
     Ok(cost)
 }
 
-/// Refund battery (e.g. on operation cancel or failure).
-pub fn refund_battery(
-    c: &Connection,
-    refund_amount: f64,
-    max_battery: f64,
-) -> rusqlite::Result<()> {
-    if refund_amount <= 0.0 {
-        return Ok(());
-    }
-    c.execute(
-        "UPDATE sync_meta SET battery = MIN(?1, battery + ?2) WHERE id = 1",
-        params![max_battery, refund_amount],
-    )?;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

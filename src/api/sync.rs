@@ -9,7 +9,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::sync::auth::verify_sync_request;
 use crate::sync::battery::{
     EVENT_COST, EVENT_SERVE_COST, RANGE_EVAL_COST, REQUEST_COST, SYNC_BATTERY_MAX, SYNC_FLOOR,
-    refill_battery, refund_battery, reserve_battery,
+    deduct_battery, refill_battery, reserve_battery,
 };
 use crate::sync::client::{BatterySectionResponse, RejectedItem, SyncRequest, SyncResponse};
 use crate::sync::range::{RangeDiffResult, compute_range_summary, reconcile_ranges};
@@ -46,13 +46,12 @@ struct WritePhaseResult {
     accepted: usize,
     rejected: Vec<RejectedItem>,
     missing_blobs: Vec<String>,
-    final_cost: f64,
+    charged_events: usize,
 }
 
 struct ReadPhaseResult {
     local_epoch: String,
     range_diff: RangeDiffResult,
-    battery_remaining: f64,
 }
 
 async fn sync_inner(
@@ -77,7 +76,6 @@ async fn sync_inner(
             let headers = headers.clone();
             let body_bytes = body_bytes.clone();
             let push_events = sync_req.push_events.clone();
-            let range_count = sync_req.ranges.len();
             let cfg = n.cfg.clone();
             let state_clone = n.clone();
 
@@ -100,24 +98,6 @@ async fn sync_inner(
                         refill.retry_after_to(SYNC_FLOOR)
                     )));
                 }
-
-                // Charge the read side up front, before any range is
-                // evaluated: the request itself, one root evaluation plus
-                // one per requested range, and the worst-case serve. The
-                // unused serve reserve is refunded after the read phase.
-                let read_reserve = REQUEST_COST
-                    + (1 + range_count) as f64 * RANGE_EVAL_COST
-                    + MAX_PULL_PER_RESPONSE as f64 * EVENT_SERVE_COST;
-                reserve_battery(
-                    c,
-                    read_reserve,
-                    now,
-                    SYNC_BATTERY_MAX,
-                    cfg.battery_regen_per_sec,
-                )
-                .map_err(|retry| {
-                    ApiError::battery_empty(format!("sync battery exhausted; retry after {retry}s"))
-                })?;
 
                 // Ingest pushed events in one transaction (mirrors local
                 // ingest): per-event battery reserve + storage pressure
@@ -230,12 +210,11 @@ async fn sync_inner(
                     state_clone.dedup.record(id);
                 }
 
-                let final_cost = read_reserve + charged_events as f64 * EVENT_COST;
                 Ok(WritePhaseResult {
                     accepted,
                     rejected,
                     missing_blobs: all_missing_blobs,
-                    final_cost,
+                    charged_events,
                 })
             }
         })
@@ -265,35 +244,32 @@ async fn sync_inner(
                     .ok();
                 let local_epoch = ep.map(hex::encode).unwrap_or_else(|| "0".repeat(32));
 
-                let battery_remaining: f64 = c
-                    .query_row("SELECT battery FROM sync_meta WHERE id = 1", [], |r| {
-                        r.get(0)
-                    })
-                    .unwrap_or(0.0);
-
                 Ok(ReadPhaseResult {
                     local_epoch,
                     range_diff,
-                    battery_remaining,
                 })
             }
         })
         .await
         .map_err(|e| ApiError::internal(format!("sync read error: {e}")))?;
 
-    // Refund the unused portion of the worst-case serve reserve: the peer
-    // only pays for events actually served in the read phase.
+    // Charge the read side for the work actually done, in one write. The 75%
+    // admission floor leaves enough headroom that a burst cannot meaningfully
+    // overshoot before these deductions land.
     let served = read_res.range_diff.pull_events.len();
-    let refund =
-        (MAX_PULL_PER_RESPONSE - served.min(MAX_PULL_PER_RESPONSE)) as f64 * EVENT_SERVE_COST;
-    if refund > 0.0 {
-        let _ =
-            n.db.write(move |c| {
-                let _ = refund_battery(c, refund, SYNC_BATTERY_MAX);
+    let read_cost = REQUEST_COST
+        + (1 + sync_req.ranges.len()) as f64 * RANGE_EVAL_COST
+        + served as f64 * EVENT_SERVE_COST;
+    let battery_remaining =
+        n.db.write(move |c| {
+            let _ = deduct_battery(c, read_cost);
+            c.query_row("SELECT battery FROM sync_meta WHERE id = 1", [], |r| {
+                r.get(0)
             })
-            .await;
-    }
-    let final_cost = write_res.final_cost - refund;
+            .unwrap_or(0.0)
+        })
+        .await;
+    let final_cost = write_res.charged_events as f64 * EVENT_COST + read_cost;
 
     Ok(SyncResponse {
         epoch: read_res.local_epoch,
@@ -310,7 +286,7 @@ async fn sync_inner(
         sub_ranges: read_res.range_diff.sub_ranges,
         missing_blobs: write_res.missing_blobs,
         battery: BatterySectionResponse {
-            remaining: read_res.battery_remaining,
+            remaining: battery_remaining,
             max: SYNC_BATTERY_MAX,
             regen_per_sec: n.cfg.battery_regen_per_sec,
             cost: final_cost,
@@ -531,6 +507,12 @@ mod tests {
             + crate::sync::battery::EVENT_SERVE_COST
             + crate::sync::battery::EVENT_COST;
         assert_eq!(resp.battery.cost, expected);
+        // A fresh node starts at the battery maximum, and every charge in the
+        // request uses the same second, so nothing regenerates in between.
+        assert_eq!(
+            resp.battery.remaining,
+            crate::sync::battery::SYNC_BATTERY_MAX - expected
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }
