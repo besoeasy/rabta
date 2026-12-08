@@ -453,10 +453,12 @@
   .agent-links a:hover{color:var(--accent)}
 
   /* ---------- protocol strip ---------- */
+  .proto-lede{max-width:72ch;margin:0 0 22px;font-size:0.8125rem;line-height:1.7;color:var(--muted)}
   .proto-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
   .proto-feat{padding:0 22px;border-left:1px solid var(--line);min-width:0;display:flex;flex-direction:column;gap:7px}
-  .proto-feat:first-child{padding-left:0;border-left:0}
-  .proto-feat:last-child{padding-right:0}
+  .proto-feat:nth-child(3n+1){padding-left:0;border-left:0}
+  .proto-feat:nth-child(3n){padding-right:0}
+  .proto-feat:nth-child(n+4){margin-top:26px;padding-top:22px;border-top:1px solid var(--line)}
   .proto-top{display:flex;align-items:center;justify-content:space-between;gap:10px}
   .proto-num{font-family:var(--mono);font-size:0.5625rem;letter-spacing:.14em;color:var(--accent)}
   .proto-feat svg{width:18px;height:18px;stroke:var(--muted);fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;flex:none}
@@ -471,6 +473,7 @@
     .proto-grid{grid-template-columns:1fr}
     .proto-feat{padding:14px 0;border-left:0;border-top:1px solid var(--line)}
     .proto-feat:first-child{border-top:0;padding-top:0}
+    .proto-feat:nth-child(n+4){margin-top:0}
     .proto-feat:last-child{padding-bottom:0}
   }
 
