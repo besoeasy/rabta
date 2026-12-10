@@ -18,9 +18,10 @@ export default {
       return label ? label.charAt(0).toUpperCase() + label.slice(1) : '—';
     });
     const lit = computed(() => (pct.value == null ? 0 : Math.round(pct.value / 100 * visibleCells.value)));
-    const regenText = computed(() => (battery.value?.regen_per_sec != null
-      ? `+${fmtRate(battery.value.regen_per_sec)}`
-      : 'No battery reading yet'));
+    const regenText = computed(() => {
+      const rate = node.data?.limits?.battery?.regen_per_sec;
+      return battery.value && rate != null ? `+${fmtRate(rate)}` : 'No battery reading yet';
+    });
 
     const measure = () => {
       if (!meter.value) return;

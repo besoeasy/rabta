@@ -323,7 +323,7 @@ async fn eviction_summary_reports_candidates_and_reclaimable_bytes() {
     assert_eq!(summary.candidates, 2);
     assert_eq!(summary.envelope_bytes, 30);
     assert_eq!(summary.blob_bytes, 100);
-    assert_eq!(summary.reclaimable_bytes(), 130);
+    assert_eq!(summary.envelope_bytes + summary.blob_bytes, 130);
     assert_eq!(summary.largest_footprint, 110);
     let largest = summary.largest_event.expect("largest candidate missing");
     assert_eq!(largest.id, EventId::new([1u8; 32]));

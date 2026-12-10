@@ -8,7 +8,7 @@ export default {
   setup() {
     const events = computed(() => node.data?.events?.live ?? 0);
     const blobs = computed(() => node.data?.blobs?.live ?? 0);
-    const storage = computed(() => node.data?.storage?.used_bytes ?? 0);
+    const storage = computed(() => (node.data?.events?.bytes ?? 0) + (node.data?.blobs?.claimed_bytes ?? 0));
     const budget = computed(() => node.data?.storage?.store_bytes ?? 0);
     const eventsText = useCountUp(events, (v) => fmtCount(Math.round(v)));
     const blobsText = useCountUp(blobs, (v) => fmtCount(Math.round(v)));

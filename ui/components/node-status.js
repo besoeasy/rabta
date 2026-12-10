@@ -64,12 +64,13 @@ export default {
     const batterySub = computed(() => {
       const b = battery.value;
       if (!b || !(b.max > 0)) return '';
-      const regen = b.regen_per_sec != null ? `+${fmtRate(b.regen_per_sec)}` : '';
+      const regenRate = data.value.limits?.battery?.regen_per_sec;
+      const regen = regenRate != null ? `+${fmtRate(regenRate)}` : '';
       return [regen, `${fmtCount(b.remaining)} / ${fmtCount(b.max)}`].filter(Boolean).join(' · ');
     });
 
     const budget = computed(() => data.value.storage?.store_bytes ?? 0);
-    const used = computed(() => data.value.storage?.used_bytes ?? 0);
+    const used = computed(() => (data.value.events?.bytes ?? 0) + (data.value.blobs?.claimed_bytes ?? 0));
     const evicting = computed(() => budget.value > 0 && used.value > budget.value);
 
     return {

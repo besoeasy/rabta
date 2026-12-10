@@ -7,10 +7,10 @@ export default {
   setup() {
     const data = computed(() => node.data ?? {});
     const budget = computed(() => data.value.storage?.store_bytes ?? 0);
-    const used = computed(() => data.value.storage?.used_bytes ?? 0);
     const events = computed(() => data.value.events?.bytes ?? 0);
     const claimed = computed(() => data.value.blobs?.claimed_bytes ?? 0);
-    const unclaimed = computed(() => data.value.blobs?.unclaimed_bytes ?? 0);
+    const used = computed(() => events.value + claimed.value);
+    const unclaimed = computed(() => Math.max(0, (data.value.blobs?.bytes ?? 0) - claimed.value));
     const total = computed(() => events.value + claimed.value + unclaimed.value);
     const denom = computed(() => (budget.value > 0 ? budget.value : total.value || 1));
     const usedShare = computed(() => (denom.value > 0 ? clamp(used.value / denom.value * 100) : 0));

@@ -156,13 +156,12 @@ Anything else is `400 blob_not_encrypted`. `201` with `Location` for new bytes, 
 | --- | --- |
 | `store_bytes` | Effective budget (admission line). |
 | `target_bytes` | Eviction target: 95% of the budget. |
-| `used_bytes` | Live envelopes plus claimed blobs. |
 | `configured_bytes` | Budget before the free-disk clamp. |
 | `clamped_to_free` | Whether the boot clamp changed it. |
 | `free_bytes` | Free space on the data volume. |
 | `policy_event_bytes` / `policy_blob_bytes` | Bytes protected by `POLICY`. |
 
-`eviction.candidates.largest_event` is the next pressure victim; `reclaimable_bytes` excludes shared blobs, and `weight` is `reclaimable_bytes * remaining_hours`, where `remaining_hours` is the time until expiry at snapshot time. `limits` reports `min_ttl_s` only — there is no maximum TTL.
+Charged bytes are derived, not sent: `events.bytes + blobs.claimed_bytes` (unclaimed blob bytes are `blobs.bytes − blobs.claimed_bytes`). `eviction.candidates.largest_event` is the next pressure victim; its reclaimable bytes are `envelope_bytes + blob_bytes` (shared blobs excluded), and it ranks by that times `remaining_hours`, the time until expiry at snapshot time. `limits` reports `min_ttl_s` only — there is no maximum TTL.
 
 ## Storage and retention
 

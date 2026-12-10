@@ -127,11 +127,6 @@ pub struct NodeIdentity {
     /// The node's Ed25519 public key.
     #[schema(pattern = "^ed25519:[0-9a-f]{64}$")]
     pub public_key: String,
-    /// Always `ed25519`.
-    pub algorithm: String,
-    /// Always `generated` (ephemeral identity created at process boot).
-    #[schema(example = "generated")]
-    pub source: String,
     /// Peer node base URLs configured in `SYNC`, in configured order.
     #[schema(max_items = 4)]
     pub sync: Vec<String>,
@@ -198,8 +193,6 @@ pub struct StatsBlobs {
     #[schema(minimum = 0)]
     pub unclaimed: i64,
     #[schema(minimum = 0)]
-    pub unclaimed_bytes: i64,
-    #[schema(minimum = 0)]
     pub unclaimed_limit_bytes: u64,
     /// Blob-count ceiling for the unclaimed plane.
     #[schema(minimum = 1)]
@@ -214,13 +207,10 @@ pub struct StatsStorage {
     pub store_bytes: u64,
     /// Eviction target: 95% of the effective budget.
     pub target_bytes: u64,
-    /// Charged bytes: live envelopes plus claimed blobs.
-    pub used_bytes: i64,
     pub configured_bytes: u64,
     pub clamped_to_free: bool,
     #[schema(minimum = 0)]
     pub free_bytes: u64,
-    pub data_dir: String,
     /// Number of configured POLICY rules.
     #[schema(minimum = 0)]
     pub policy_rules: usize,
@@ -263,8 +253,6 @@ pub struct StatsEvictionCandidates {
     /// Blob bytes only the candidate events claim.
     #[schema(minimum = 0)]
     pub blob_bytes: i64,
-    #[schema(minimum = 0)]
-    pub reclaimable_bytes: i64,
     /// The first event pressure eviction would consider, or null.
     pub largest_event: Option<StatsLargestEvent>,
 }
@@ -277,8 +265,6 @@ pub struct StatsLargestEvent {
     pub envelope_bytes: i64,
     #[schema(minimum = 0)]
     pub blob_bytes: i64,
-    #[schema(minimum = 0)]
-    pub reclaimable_bytes: i64,
     /// Event creation time.
     pub created_at: Timestamp,
     /// Event expiry time.
@@ -286,9 +272,6 @@ pub struct StatsLargestEvent {
     /// Remaining lifetime in whole hours at snapshot time (minimum 1).
     #[schema(minimum = 1)]
     pub remaining_hours: i64,
-    /// Pressure-eviction ranking key: reclaimable_bytes * remaining_hours.
-    #[schema(minimum = 0)]
-    pub weight: i64,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -310,8 +293,6 @@ pub struct StatsLocalBattery {
     pub remaining: f64,
     #[schema(minimum = 0)]
     pub max: f64,
-    #[schema(minimum = 0)]
-    pub regen_per_sec: f64,
     /// The enforced tier.
     pub mode: BatteryMode,
 }

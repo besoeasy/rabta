@@ -8,27 +8,11 @@ use ed25519_dalek::{Signer, SigningKey};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
-/// Where the node seed came from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Source {
-    /// Generated for this process; changes on restart.
-    Generated,
-}
-
-impl Source {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Source::Generated => "generated",
-        }
-    }
-}
-
 #[derive(Clone)]
 pub struct NodeIdentity {
     /// SHA-256 of the raw public key.
     pub node_id: [u8; 32],
     pub public_key: [u8; 32],
-    pub source: Source,
     signing_key: Arc<SigningKey>,
 }
 
@@ -37,7 +21,6 @@ impl std::fmt::Debug for NodeIdentity {
         f.debug_struct("NodeIdentity")
             .field("node_id", &self.node_id_hex())
             .field("public_key", &self.public_key_string())
-            .field("source", &self.source)
             .finish()
     }
 }
@@ -70,7 +53,6 @@ impl NodeIdentity {
         NodeIdentity {
             node_id: Sha256::digest(public_key).into(),
             public_key,
-            source: Source::Generated,
             signing_key,
         }
     }
@@ -84,8 +66,6 @@ mod tests {
     fn deterministic_seed_is_stable() {
         let first = NodeIdentity::from_seed(&[7u8; 32]);
         let second = NodeIdentity::from_seed(&[7u8; 32]);
-        assert_eq!(first.source, Source::Generated);
-        assert_eq!(first.source.as_str(), "generated");
         assert_eq!(first.node_id, second.node_id);
         assert_eq!(first.public_key, second.public_key);
 
@@ -110,8 +90,6 @@ mod tests {
     fn generate_creates_fresh_ephemeral_identity() {
         let a = NodeIdentity::generate();
         let b = NodeIdentity::generate();
-        assert_eq!(a.source, Source::Generated);
-        assert_eq!(a.source.as_str(), "generated");
         assert_ne!(a.node_id, b.node_id);
         assert_ne!(a.public_key, b.public_key);
     }

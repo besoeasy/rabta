@@ -370,7 +370,6 @@ pub async fn node(State(n): State<AppState>) -> Json<dto::NodeIdentity> {
                     dto::StatsLocalBattery {
                         remaining,
                         max: SYNC_BATTERY_MAX,
-                        regen_per_sec: cfg_stats.battery_regen_per_sec,
                         mode,
                     }
                 });
@@ -399,8 +398,6 @@ pub async fn node(State(n): State<AppState>) -> Json<dto::NodeIdentity> {
     Json(dto::NodeIdentity {
         node_id: n.identity.node_id_hex(),
         public_key: n.identity.public_key_string(),
-        algorithm: "ed25519".to_string(),
-        source: n.identity.source.as_str().to_string(),
         sync: n.cfg.sync_nodes.clone(),
         donate: n.cfg.bitcoin.clone(),
         started_at: n.started_at,
@@ -427,7 +424,6 @@ pub async fn node(State(n): State<AppState>) -> Json<dto::NodeIdentity> {
             bytes: blob_bytes,
             claimed_bytes,
             unclaimed: unclaimed_count,
-            unclaimed_bytes: blob_bytes.saturating_sub(claimed_bytes),
             unclaimed_limit_bytes: cfg.unclaimed_limit_bytes,
             unclaimed_max_blobs: cfg.max_unclaimed_blobs,
             max_single_bytes: cfg.max_single_blob,
@@ -435,11 +431,9 @@ pub async fn node(State(n): State<AppState>) -> Json<dto::NodeIdentity> {
         storage: dto::StatsStorage {
             store_bytes: cfg.store,
             target_bytes: cfg.target_bytes(),
-            used_bytes: event_bytes.saturating_add(claimed_bytes),
             configured_bytes: cfg.store_configured,
             clamped_to_free: cfg.storage_clamped,
             free_bytes: free,
-            data_dir: cfg.data_dir.to_string_lossy().into_owned(),
             policy_rules: cfg.policy.rule_count(),
             policy_event_bytes: policy_events,
             policy_blob_bytes: policy_blobs,
@@ -466,18 +460,15 @@ pub async fn node(State(n): State<AppState>) -> Json<dto::NodeIdentity> {
                 events: eviction.candidates,
                 envelope_bytes: eviction.envelope_bytes,
                 blob_bytes: eviction.blob_bytes,
-                reclaimable_bytes: eviction.reclaimable_bytes(),
                 largest_event: eviction.largest_event.as_ref().map(|event| {
                     dto::StatsLargestEvent {
                         id: event.id,
                         collection: event.collection.clone(),
                         envelope_bytes: event.envelope_bytes,
                         blob_bytes: event.blob_bytes,
-                        reclaimable_bytes: event.reclaimable_bytes,
                         created_at: event.created_at,
                         expires_at: event.expires_at,
                         remaining_hours: event.remaining_hours,
-                        weight: event.weight,
                     }
                 }),
             },
@@ -538,8 +529,19 @@ mod tests {
         let body = serde_json::to_value(&body).unwrap();
         assert_eq!(body["node_id"], n.identity.node_id_hex());
         assert_eq!(body["public_key"], n.identity.public_key_string());
-        assert_eq!(body["algorithm"], "ed25519");
-        assert_eq!(body["source"], "generated");
+        // Constant and derivable fields are not shipped (see api.md):
+        // clients derive charged bytes as events.bytes + blobs.claimed_bytes.
+        for absent in ["algorithm", "source"] {
+            assert!(body.get(absent).is_none(), "{absent} must not be exposed");
+        }
+        assert!(body["storage"].get("used_bytes").is_none());
+        assert!(body["storage"].get("data_dir").is_none());
+        assert!(body["blobs"].get("unclaimed_bytes").is_none());
+        assert!(
+            body["eviction"]["candidates"]
+                .get("reclaimable_bytes")
+                .is_none()
+        );
         assert_eq!(body["api_version"], routes::API_VERSION);
         assert_eq!(
             body["sync"],

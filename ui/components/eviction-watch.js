@@ -7,7 +7,7 @@ export default {
   setup() {
     const data = computed(() => node.data ?? {});
     const budget = computed(() => data.value.storage?.store_bytes ?? 0);
-    const used = computed(() => data.value.storage?.used_bytes ?? 0);
+    const used = computed(() => (data.value.events?.bytes ?? 0) + (data.value.blobs?.claimed_bytes ?? 0));
     const evicting = computed(() => budget.value > 0 && used.value > budget.value);
     const candidates = computed(() => data.value.eviction?.candidates ?? {});
     const event = computed(() => candidates.value.largest_event ?? null);
@@ -26,8 +26,8 @@ export default {
     const ttlBar = computed(() => `${ttlHours.value > 0 ? clamp(remainingHours.value / ttlHours.value * 100) : 0}%`);
     const expiresText = computed(() => (event.value?.expires_at ? fmtHours(remainingHours.value) : '—'));
     const createdText = computed(() => (event.value?.created_at ? relativeTime(event.value.created_at) : '—'));
-    const weightText = computed(() => (event.value?.weight != null
-      ? Number(event.value.weight).toLocaleString('en-US')
+    const weightText = computed(() => (event.value
+      ? Number((Number(event.value.envelope_bytes ?? 0) + Number(event.value.blob_bytes ?? 0)) * remainingHours.value).toLocaleString('en-US')
       : null));
     const shortId = computed(() => (event.value?.id
       ? `${event.value.id.slice(0, 8)}…${event.value.id.slice(-6)}`
@@ -36,7 +36,7 @@ export default {
     const stateText = computed(() => (evicting.value ? 'Storage pressure active' : 'No storage pressure'));
     const envelopeBytes = computed(() => Number(event.value?.envelope_bytes ?? 0));
     const blobBytes = computed(() => Number(event.value?.blob_bytes ?? 0));
-    const reclaimBytes = computed(() => Number(event.value?.reclaimable_bytes ?? 0));
+    const reclaimBytes = computed(() => Number(event.value?.envelope_bytes ?? 0) + Number(event.value?.blob_bytes ?? 0));
     const splitBytes = computed(() => envelopeBytes.value + blobBytes.value);
     const reclaimText = computed(() => (reclaimBytes.value > 0 ? fmtBytes(reclaimBytes.value) : '—'));
     const envelopeText = computed(() => fmtBytes(envelopeBytes.value));
@@ -44,7 +44,7 @@ export default {
     const envelopeShare = computed(() => (splitBytes.value > 0 ? `${envelopeBytes.value / splitBytes.value * 100}%` : '0%'));
     const blobShare = computed(() => (splitBytes.value > 0 ? `${blobBytes.value / splitBytes.value * 100}%` : '0%'));
     const candidateCountText = computed(() => fmtCount(candidates.value.events ?? 0));
-    const totalReclaimText = computed(() => fmtBytes(candidates.value.reclaimable_bytes ?? 0));
+    const totalReclaimText = computed(() => fmtBytes((candidates.value.envelope_bytes ?? 0) + (candidates.value.blob_bytes ?? 0)));
     return {
       evicting, event, stateText, ttlText, remainingText, ttlBar, expiresText, createdText,
       weightText, shortId, eventHref, reclaimText, envelopeText, blobText,

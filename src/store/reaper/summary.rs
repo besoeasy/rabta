@@ -39,13 +39,6 @@ pub struct LargestEventCandidate {
     pub weight: i64,
 }
 
-impl EvictionSummary {
-    /// Total charged bytes reclaimable from all candidates.
-    pub fn reclaimable_bytes(&self) -> i64 {
-        self.envelope_bytes.saturating_add(self.blob_bytes)
-    }
-}
-
 /// Summarize the current eviction candidates in one scan.
 pub fn eviction_summary(c: &Connection, cfg: &Config) -> rusqlite::Result<EvictionSummary> {
     let now = now();
