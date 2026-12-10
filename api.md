@@ -1,6 +1,6 @@
 # Rabta API
 
-Protocol v1 · HTTP + JSON · no authentication. Base URL `http://<host>:3232`. Public routes live under `/api/v1`; `GET /` is the HTML status page. `POST /sync/v1` is internal to peer replication — see [Peer sync](#peer-sync).
+Protocol v1 · HTTP + JSON · no authentication. Base URL `http://<host>:3232`. Public routes live under `/api/v1`; `GET /` is the HTML status page (assets under `/ui/`), and `GET /metrics` serves Prometheus counters. `POST /sync/v1` is internal to peer replication — see [Peer sync](#peer-sync).
 
 Quick start: [README](README.md).
 
@@ -18,12 +18,14 @@ Quick start: [README](README.md).
 
 ## Errors
 
-Every handled failure returns `{"error": "…", "code": "…"}`.
+Every handled failure returns `{"error": "…", "code": "…"}`. One exception: when `GET /api/v1/health` cannot probe the store it returns `500 {"status":"error"}` instead. Unknown routes and wrong methods are answered by the framework with an empty body (404/405) before any handler runs.
 
 | Code | Status | Meaning |
 | --- | --- | --- |
 | `bad_json` | 400 | Malformed JSON, bad body shape, bad cursor, or unknown query parameter. |
 | `bad_sig` | 401 | Missing/invalid `id`, `sig`, or `owner`; digest mismatch; signature failed. |
+| `unauthorized` | 401 | Sync authentication failed (missing/invalid peer signature, timestamp, or nonce). Peer sync only. |
+| `replay` | 409 | Sync nonce already seen. Peer sync only. |
 | `bad_collection` | 400 | `collection` does not match `^[a-z0-9/_-]{1,32}$`. |
 | `bad_label` | 400 | Invalid label, or empty/duplicate label filter. |
 | `bad_blobs` | 400 | `blobs` missing or not 0–8 unique 64-hex hashes. |
@@ -37,7 +39,7 @@ Every handled failure returns `{"error": "…", "code": "…"}`.
 | `disk_full` | 507 | Free space below the safety floor. |
 | `busy` | 429 | Upload slots or temp-file budget exhausted. |
 | `battery_empty` | 429 | Battery below the floor for this write. `Retry-After` gives the wait. |
-| `timeout` | 408 | Upload body stalled between chunks. |
+| `timeout` | 408 | Request body stalled past its deadline (publish: 15s overall; blob upload: 30s between chunks plus a size-scaled overall deadline; sync: 60s). |
 | `not_found` | 404 | Unknown, expired, or malformed resource id. |
 | `internal` | 500 | Storage or filesystem failure. |
 
@@ -83,8 +85,11 @@ A complete signing example is in [Sign and publish](#sign-and-publish).
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `GET` | `/` | HTML status dashboard. |
+| `GET` | `/ui/{path}` | Status-page assets (embedded in the binary; used by `GET /`). |
 | `GET` | `/api/v1` | JSON route index. |
 | `GET` | `/api/v1/openapi.json` | OpenAPI 3.1 document (public routes only). |
+| `GET` | `/openapi.json` | Same OpenAPI document (alias). |
+| `GET` | `/metrics` | Prometheus text counters (operational; not in the OpenAPI document or route index). |
 | `GET` | `/api/v1/health` | Liveness probe. |
 | `GET` | `/api/v1/node` | Identity, telemetry, storage, peers. |
 | `POST` | `/api/v1/events` | Publish a signed envelope. |
@@ -114,20 +119,20 @@ A complete signing example is in [Sign and publish](#sign-and-publish).
 | `expires_since` / `expires_until` | Half-open `expires_at` bounds. |
 
 ```json
-{"count": 2, "events": [], "next_cursor": null}
+{"count": 2, "events": [ … ], "next_cursor": null}
 ```
 
-Ordered `created_at DESC, id DESC`. `next_cursor` is `null` on the last page. The response carries `ETag: "v<version>-<qhash>-<min_exp>-<chash>"`; send `If-None-Match` to get `304` when nothing changed.
+`count` is the number of events in this page (not the total matching — use `GET /api/v1/events/count` for that). Ordered `created_at DESC, id DESC`. `next_cursor` is set only when the page is full, so an exact multiple of `limit` ends with a full page whose cursor leads to an empty final page with `next_cursor: null`. The response carries `ETag: "v<version>-<qhash>-<min_exp>-<chash>"`; send `If-None-Match` to get `304` when nothing changed.
 
 `GET /api/v1/events/count` — same filters, fresh count: `{"count": 42}`.
 
-`GET /api/v1/events/{id}` — the stored canonical envelope. `ETag: "<id>"`; `If-None-Match` → `304`; unknown or expired → `404`.
+`GET /api/v1/events/{id}` — the stored canonical envelope (`Content-Type: application/json`, `X-Content-Type-Options: nosniff`). `ETag: "<id>"`; `If-None-Match` → `304`; unknown or expired → `404`.
 
 `GET /api/v1/events/{id}/size` — `{"id", "envelope_size", "total_size"}`, where `total_size` adds the live blobs named in `blobs`.
 
 ### Blobs
 
-`PUT /api/v1/blobs` — one encrypted container, ≤ 0.1% of `STORAGE`:
+`PUT /api/v1/blobs` — one encrypted container, ≤ 0.1% of effective `STORAGE`:
 
 ```text
 "RABTA1" | version=1 | salt(16) | ciphertext(min 25) | tag(16)     min 64 bytes
@@ -135,13 +140,15 @@ Ordered `created_at DESC, id DESC`. `next_cursor` is `null` on the last page. Th
 
 Anything else is `400 blob_not_encrypted`. `201` with `Location` for new bytes, `200` for a duplicate. Response: `{"hash", "size", "url", "expires_at"}`.
 
-`GET /api/v1/blobs/{hash}` — `application/octet-stream`, `ETag`, `Cache-Control: public, max-age=3600`, `Accept-Ranges: bytes`, `X-Content-Type-Options: nosniff`. One `Range` → `206`; `If-None-Match` → `304`.
+`GET /api/v1/blobs/{hash}` — `application/octet-stream`, `ETag`, `Cache-Control: public, max-age=3600`, `Accept-Ranges: bytes`, `X-Content-Type-Options: nosniff`, `Content-Length`. A single valid `Range: bytes=from-to` (`from` required, `to` optional and clamped to the end) → `206` with `Content-Range`; a malformed, unsatisfiable, suffix, or multi-range header is ignored and the full blob is served with `200`. `If-None-Match` → `304`.
 
-`HEAD /api/v1/blobs/{hash}` — same headers, no body.
+`HEAD /api/v1/blobs/{hash}` — same headers, no body; `Range` is ignored and the full `Content-Length` is reported.
 
 ### Node and health
 
-`GET /api/v1/health` — `{"status":"ok","node_id":"…","live_events":6,"live_blobs":3}`.
+`GET /api/v1/health` — `{"status":"ok","node_id":"…","live_events":6,"live_blobs":3}`. When the store probe fails: `500 {"status":"error"}` (see Errors).
+
+`GET /api/v1` — route index: `{"service","version","api_version","base_path","description","node_id","public_key","routes"}` where `routes` maps `"METHOD /api/v1/path"` to a short description. Public API routes only — sync and metrics are not listed.
 
 `GET /api/v1/node` — identity, `limits`, `storage`, `reaper`, `eviction`, `upload`, and `peers`. Read `storage` when a write is refused:
 

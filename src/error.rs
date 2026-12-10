@@ -18,6 +18,8 @@ pub struct ApiError {
     pub status: StatusCode,
     pub message: String,
     pub code: &'static str,
+    /// Delay before retrying, sent as a `Retry-After` header (seconds).
+    pub retry_after: Option<u64>,
 }
 
 pub type ApiResult<T> = Result<T, ApiError>;
@@ -28,7 +30,14 @@ impl ApiError {
             status,
             code,
             message: message.into(),
+            retry_after: None,
         }
+    }
+
+    /// Attach a `Retry-After` delay (minimum 1s) sent with the response.
+    pub fn with_retry_after(mut self, secs: u64) -> ApiError {
+        self.retry_after = Some(secs.max(1));
+        self
     }
 
     pub fn bad_json(msg: impl Into<String>) -> ApiError {
@@ -137,7 +146,14 @@ impl IntoResponse for ApiError {
             error: self.message,
             code: self.code.to_string(),
         };
-        (self.status, axum::Json(body)).into_response()
+        let mut resp = (self.status, axum::Json(body)).into_response();
+        if let Some(secs) = self.retry_after
+            && let Ok(val) = axum::http::HeaderValue::from_str(&secs.to_string())
+        {
+            resp.headers_mut()
+                .insert(axum::http::header::RETRY_AFTER, val);
+        }
+        resp
     }
 }
 
@@ -157,6 +173,19 @@ impl std::fmt::Display for ApiError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retry_after_is_sent_as_a_header() {
+        use axum::response::IntoResponse;
+        let err = ApiError::battery_empty("battery below ingress floor; retry after 42s")
+            .with_retry_after(42);
+        let resp = err.into_response();
+        assert_eq!(resp.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(resp.headers().get("retry-after").unwrap(), "42");
+        // A zero delay still advertises a sane minimum wait.
+        let err = ApiError::battery_empty("x").with_retry_after(0);
+        assert_eq!(err.retry_after, Some(1));
+    }
 
     #[test]
     fn internal_errors_are_generic_on_the_wire() {

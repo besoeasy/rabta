@@ -67,12 +67,10 @@ impl TryFrom<EventsGetParams> for ListQuery {
         {
             return Err(ApiError::bad_json("limit must be between 1 and 100"));
         }
+        // Empty parts are kept: `validate_labels` rejects them as client
+        // mistakes instead of the parser silently dropping them.
         let labels = match p.labels {
-            Some(s) => s
-                .split(',')
-                .map(|part| part.trim().to_string())
-                .filter(|part| !part.is_empty())
-                .collect(),
+            Some(s) => s.split(',').map(|part| part.trim().to_string()).collect(),
             None => Vec::new(),
         };
         let created_at = if p.since.is_some() || p.until.is_some() {

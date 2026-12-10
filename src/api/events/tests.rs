@@ -375,6 +375,32 @@ fn label_filters_reject_empty_and_duplicates() {
     assert_eq!(validate_labels(&empty).unwrap_err().code, "bad_label");
     let duplicate = vec!["team".to_string(), "team".to_string()];
     assert_eq!(validate_labels(&duplicate).unwrap_err().code, "bad_label");
+
+    // The HTTP parsers must not silently drop empty parts before validation:
+    // `labels=`, `labels=team,,urgent`, and duplicates all stay `bad_label`
+    // on both the list and count doors.
+    for raw in ["", "team,,urgent", "team,team"] {
+        let q = ListQuery::try_from(EventsGetParams {
+            labels: Some(raw.to_string()),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(
+            validate_labels(&q.labels).unwrap_err().code,
+            "bad_label",
+            "{raw}"
+        );
+        let q = CountQuery::try_from(EventsCountGetParams {
+            labels: Some(raw.to_string()),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(
+            validate_labels(&q.labels).unwrap_err().code,
+            "bad_label",
+            "{raw}"
+        );
+    }
 }
 
 #[test]

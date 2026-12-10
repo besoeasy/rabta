@@ -79,7 +79,7 @@ pub struct HealthResponse {
     /// Lowercase hex SHA-256 of the node's Ed25519 public key.
     #[schema(pattern = "^[0-9a-f]{64}$")]
     pub node_id: String,
-    /// Live, unexpired events.
+    /// Live events.
     #[schema(minimum = 0)]
     pub live_events: i64,
     /// Live blobs.
