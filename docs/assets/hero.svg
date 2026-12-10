@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 560" width="1600" height="560" role="img" aria-labelledby="heroTitle heroDesc">
+  <title id="heroTitle">Rabta</title>
+  <desc id="heroDesc">Rabta wordmark with the tagline Store. Sync. Verify. and three pills: signed events, encrypted blobs, peer sync.</desc>
+  <defs>
+    <radialGradient id="heroAuroraA" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#d4ff7a" stop-opacity=".14"/>
+      <stop offset="100%" stop-color="#d4ff7a" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="heroAuroraB" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#a78bfa" stop-opacity=".20"/>
+      <stop offset="100%" stop-color="#a78bfa" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="heroAuroraC" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#4ade80" stop-opacity=".10"/>
+      <stop offset="100%" stop-color="#4ade80" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="heroInk" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#f5f5f7"/>
+      <stop offset="52%" stop-color="#d4ff7a"/>
+      <stop offset="100%" stop-color="#a78bfa"/>
+    </linearGradient>
+    <pattern id="heroDots" width="26" height="26" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r="1" fill="#ffffff" fill-opacity=".13"/>
+    </pattern>
+    <mask id="heroDotsMask">
+      <radialGradient id="heroDotsFade" cx="50%" cy="42%" r="55%">
+        <stop offset="0%" stop-color="#ffffff"/>
+        <stop offset="70%" stop-color="#ffffff" stop-opacity=".35"/>
+        <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+      </radialGradient>
+      <rect width="1600" height="560" fill="url(#heroDotsFade)"/>
+    </mask>
+  </defs>
+
+  <rect width="1600" height="560" fill="#08080c"/>
+  <ellipse cx="330" cy="120" rx="520" ry="330" fill="url(#heroAuroraA)"/>
+  <ellipse cx="1280" cy="80" rx="560" ry="360" fill="url(#heroAuroraB)"/>
+  <ellipse cx="840" cy="560" rx="620" ry="260" fill="url(#heroAuroraC)"/>
+  <rect width="1600" height="560" fill="url(#heroDots)" mask="url(#heroDotsMask)"/>
+
+  <g fill="none" stroke="#ffffff" stroke-opacity=".07">
+    <circle cx="800" cy="290" r="330"/>
+    <circle cx="800" cy="290" r="430" stroke-opacity=".045"/>
+  </g>
+  <g>
+    <circle cx="800" cy="-40" r="4" fill="#d4ff7a" fill-opacity=".9"/>
+    <circle cx="1130" cy="290" r="3.5" fill="#a78bfa" fill-opacity=".9"/>
+    <circle cx="470" cy="290" r="3.5" fill="#4ade80" fill-opacity=".8"/>
+    <circle cx="800" cy="720" r="3.5" fill="#d4ff7a" fill-opacity=".55"/>
+  </g>
+
+  <g font-family="Inter, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" text-anchor="middle">
+    <text x="800" y="150" font-size="21" letter-spacing="7" fill="#9a9aa3" font-weight="500" font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace">CONNECTION · ربطہ</text>
+    <text x="800" y="318" font-size="176" font-weight="650" letter-spacing="-9" fill="url(#heroInk)">Rabta</text>
+    <text x="800" y="386" font-size="25" letter-spacing="9" font-weight="600" font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace"><tspan fill="#d4ff7a">STORE</tspan><tspan fill="#5b5b66">   ·   </tspan><tspan fill="#a78bfa">SYNC</tspan><tspan fill="#5b5b66">   ·   </tspan><tspan fill="#4ade80">VERIFY</tspan></text>
+    <text x="800" y="438" font-size="27" fill="#9a9aa3">A tiny self-hosted relay for signed events and encrypted blobs.</text>
+  </g>
+
+  <g font-family="Inter, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="18" font-weight="500">
+    <g transform="translate(494,478)">
+      <rect width="196" height="44" rx="22" fill="#ffffff" fill-opacity=".05" stroke="#ffffff" stroke-opacity=".12"/>
+      <circle cx="24" cy="22" r="5" fill="#a78bfa"/>
+      <text x="42" y="28" fill="#d8d8de">signed events</text>
+    </g>
+    <g transform="translate(706,478)">
+      <rect width="212" height="44" rx="22" fill="#ffffff" fill-opacity=".05" stroke="#ffffff" stroke-opacity=".12"/>
+      <circle cx="24" cy="22" r="5" fill="#d4ff7a"/>
+      <text x="42" y="28" fill="#d8d8de">encrypted blobs</text>
+    </g>
+    <g transform="translate(934,478)">
+      <rect width="172" height="44" rx="22" fill="#ffffff" fill-opacity=".05" stroke="#ffffff" stroke-opacity=".12"/>
+      <circle cx="24" cy="22" r="5" fill="#4ade80"/>
+      <text x="42" y="28" fill="#d8d8de">peer sync</text>
+    </g>
+  </g>
+</svg>

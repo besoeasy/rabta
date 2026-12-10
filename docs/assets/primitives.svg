@@ -1,0 +1,125 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 820" width="1600" height="820" role="img" aria-labelledby="primTitle primDesc">
+  <title id="primTitle">The two primitives: events and blobs</title>
+  <desc id="primDesc">An event is a signed JSON envelope with a SHA-256 id; a blob is an encrypted RABTA1 container addressed by the SHA-256 of its bytes. An event claims a blob by hash.</desc>
+  <defs>
+    <radialGradient id="primGlowA" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#a78bfa" stop-opacity=".14"/>
+      <stop offset="100%" stop-color="#a78bfa" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="primGlowB" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#d4ff7a" stop-opacity=".10"/>
+      <stop offset="100%" stop-color="#d4ff7a" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="primDots" width="26" height="26" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r="1" fill="#ffffff" fill-opacity=".10"/>
+    </pattern>
+    <marker id="primArrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#6f6f7a"/>
+    </marker>
+  </defs>
+
+  <rect width="1600" height="820" fill="#08080c"/>
+  <ellipse cx="340" cy="140" rx="520" ry="320" fill="url(#primGlowA)"/>
+  <ellipse cx="1320" cy="700" rx="520" ry="300" fill="url(#primGlowB)"/>
+  <rect width="1600" height="820" fill="url(#primDots)"/>
+
+  <g font-family="Inter, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif">
+    <text x="80" y="96" font-size="18" letter-spacing="6" font-weight="600" fill="#a78bfa" font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace">THE TWO PRIMITIVES</text>
+    <text x="80" y="150" font-size="44" font-weight="600" letter-spacing="-1" fill="#f5f5f7">Events are facts. Blobs are payloads.</text>
+    <text x="80" y="196" font-size="24" fill="#9a9aa3">Everything else is policy around these two shapes.</text>
+  </g>
+
+  <!-- event panel -->
+  <g font-family="Inter, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif">
+    <rect x="80" y="230" width="700" height="500" rx="20" fill="#ffffff" fill-opacity=".035" stroke="#ffffff" stroke-opacity=".10"/>
+    <text x="112" y="276" font-size="14" letter-spacing="4" font-weight="600" fill="#a78bfa" font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace">EVENT</text>
+    <text x="112" y="314" font-size="28" font-weight="600" fill="#f5f5f7">A signed, immutable fact</text>
+    <text x="112" y="342" font-size="16" fill="#85858f">Ed25519 owner · SHA-256 id · opaque data</text>
+
+    <rect x="112" y="366" width="636" height="286" rx="14" fill="#0d0d13" stroke="#ffffff" stroke-opacity=".10"/>
+    <g font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="17">
+      <text x="136" y="402" fill="#6f6f7a">{</text>
+      <text x="158" y="432"><tspan fill="#9a9aa3">"collection"</tspan><tspan fill="#6f6f7a">: </tspan><tspan fill="#d4ff7a">"chat"</tspan><tspan fill="#6f6f7a">,</tspan></text>
+      <text x="158" y="462"><tspan fill="#9a9aa3">"labels"</tspan><tspan fill="#6f6f7a">:     [</tspan><tspan fill="#d4ff7a">"room:42"</tspan><tspan fill="#6f6f7a">],</tspan></text>
+      <text x="158" y="492"><tspan fill="#9a9aa3">"owner"</tspan><tspan fill="#6f6f7a">:      </tspan><tspan fill="#a78bfa">"ed25519:9f3c…"</tspan><tspan fill="#6f6f7a">,</tspan></text>
+      <text x="158" y="522"><tspan fill="#9a9aa3">"data"</tspan><tspan fill="#6f6f7a">:       { </tspan><tspan fill="#e9e9ee">"text"</tspan><tspan fill="#6f6f7a">: </tspan><tspan fill="#d4ff7a">"hi"</tspan><tspan fill="#6f6f7a"> },</tspan></text>
+      <text x="158" y="552"><tspan fill="#9a9aa3">"blobs"</tspan><tspan fill="#6f6f7a">:      [</tspan><tspan fill="#d4ff7a">"sha256:7a1e…"</tspan><tspan fill="#6f6f7a">],</tspan></text>
+      <text x="158" y="582"><tspan fill="#9a9aa3">"expires_at"</tspan><tspan fill="#6f6f7a">: </tspan><tspan fill="#f5a623">1767225600</tspan><tspan fill="#6f6f7a">,</tspan></text>
+      <text x="158" y="612"><tspan fill="#9a9aa3">"sig"</tspan><tspan fill="#6f6f7a">:        </tspan><tspan fill="#a78bfa">"ed25519:…"</tspan></text>
+      <text x="136" y="640" fill="#6f6f7a">}</text>
+    </g>
+
+    <g font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace">
+      <rect x="112" y="672" width="636" height="40" rx="9" fill="#a78bfa" fill-opacity=".08" stroke="#a78bfa" stroke-opacity=".28"/>
+      <text x="132" y="698" font-size="15" fill="#c4b5fd">id = sha256(canonical envelope)</text>
+      <text x="458" y="698" font-size="15" fill="#f5f5f7">4d2f…</text>
+      <text x="530" y="698" font-size="15" fill="#6f6f7a">deterministic</text>
+    </g>
+  </g>
+
+  <!-- blob panel -->
+  <g font-family="Inter, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif">
+    <rect x="820" y="230" width="700" height="500" rx="20" fill="#ffffff" fill-opacity=".035" stroke="#ffffff" stroke-opacity=".10"/>
+    <text x="852" y="276" font-size="14" letter-spacing="4" font-weight="600" fill="#d4ff7a" font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace">BLOB</text>
+    <text x="852" y="314" font-size="28" font-weight="600" fill="#f5f5f7">Opaque, encrypted bytes</text>
+    <text x="852" y="342" font-size="16" fill="#85858f">RABTA1 container · content-addressed · immutable</text>
+
+    <rect x="852" y="366" width="636" height="76" rx="10" fill="#0d0d13" stroke="#ffffff" stroke-opacity=".10"/>
+    <g>
+      <rect x="853" y="367" width="131" height="74" rx="9" fill="#a78bfa" fill-opacity=".16"/>
+      <rect x="985" y="367" width="63" height="74" fill="#f5a623" fill-opacity=".14"/>
+      <rect x="1049" y="367" width="127" height="74" fill="#4ade80" fill-opacity=".12"/>
+      <rect x="1177" y="367" width="207" height="74" fill="#d4ff7a" fill-opacity=".10"/>
+      <rect x="1385" y="367" width="102" height="74" rx="9" fill="#ff5c6c" fill-opacity=".12"/>
+      <g stroke="#08080c" stroke-width="2">
+        <line x1="985" y1="367" x2="985" y2="441"/>
+        <line x1="1049" y1="367" x2="1049" y2="441"/>
+        <line x1="1177" y1="367" x2="1177" y2="441"/>
+        <line x1="1385" y1="367" x2="1385" y2="441"/>
+      </g>
+    </g>
+    <g font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="14" text-anchor="middle">
+      <text x="918" y="410" fill="#c4b5fd">RABTA1</text>
+      <text x="1016" y="410" fill="#f5c37a">v1</text>
+      <text x="1112" y="410" fill="#86efac">salt</text>
+      <text x="1280" y="410" fill="#e3ffa8">ciphertext</text>
+      <text x="1436" y="410" fill="#ff9aa4">tag</text>
+    </g>
+    <g font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="13" text-anchor="middle" fill="#6f6f7a">
+      <text x="918" y="466">magic</text>
+      <text x="1016" y="466">1B</text>
+      <text x="1112" y="466">16B</text>
+      <text x="1280" y="466">sealed by the client</text>
+      <text x="1436" y="466">16B</text>
+    </g>
+
+    <text x="852" y="508" font-size="16" fill="#9a9aa3">You encrypt before upload. The node stores bytes and checks the shape.</text>
+
+    <g font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace">
+      <rect x="852" y="530" width="636" height="40" rx="9" fill="#d4ff7a" fill-opacity=".07" stroke="#d4ff7a" stroke-opacity=".28"/>
+      <text x="872" y="556" font-size="15" fill="#e3ffa8">address = sha256(whole container)</text>
+      <text x="1198" y="556" font-size="15" fill="#f5f5f7">7a1e…</text>
+      <text x="1270" y="556" font-size="15" fill="#6f6f7a">deduplicated</text>
+    </g>
+
+    <g>
+      <rect x="852" y="600" width="636" height="86" rx="12" fill="#ffffff" fill-opacity=".03" stroke="#ffffff" stroke-opacity=".08"/>
+      <rect x="874" y="622" width="26" height="20" rx="4" fill="none" stroke="#4ade80" stroke-width="1.6"/>
+      <path d="M881 622 v-5 a6 6 0 0 1 12 0 v5" fill="none" stroke="#4ade80" stroke-width="1.6"/>
+      <circle cx="887" cy="632" r="2" fill="#4ade80"/>
+      <text x="918" y="630" font-size="16" fill="#b9b9c2">Keys never reach the relay.</text>
+      <text x="918" y="656" font-size="16" fill="#85858f">Range requests let readers stream only what they need.</text>
+    </g>
+  </g>
+
+  <!-- bottom relation -->
+  <g font-family="Inter, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif">
+    <rect x="80" y="762" width="1440" height="40" rx="10" fill="#ffffff" fill-opacity=".03" stroke="#ffffff" stroke-opacity=".08"/>
+    <circle cx="110" cy="782" r="3.5" fill="#a78bfa"/>
+    <text x="124" y="788" font-size="15" fill="#b9b9c2">An event claims a blob by hash:</text>
+    <text x="364" y="788" font-size="15" fill="#c4b5fd" font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace">event.blobs[]</text>
+    <path d="M484 782 h44" stroke="#6f6f7a" stroke-width="1.5" marker-end="url(#primArrow)"/>
+    <text x="536" y="788" font-size="15" fill="#e3ffa8" font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace">sha256(bytes)</text>
+    <text x="1490" y="788" text-anchor="end" font-size="14" fill="#6f6f7a">metadata ties to payload</text>
+  </g>
+</svg>

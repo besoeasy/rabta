@@ -7,6 +7,10 @@
 [![Container](https://img.shields.io/badge/ghcr.io-besoeasy%2Frabta-blue.svg)](https://github.com/besoeasy/rabta/pkgs/container/rabta)
 [![Site](https://img.shields.io/badge/site-rabta.space-black.svg)](https://rabta.space)
 
+<p align="center">
+  <img src="docs/assets/hero.svg" alt="Rabta: Store. Sync. Verify. A tiny self-hosted relay for signed events and encrypted blobs." width="100%">
+</p>
+
 Rabta (ربطہ, "connection") is a tiny self-hosted relay for **signed events** and **encrypted blobs**. Clients and your private backend meet at one node instead of each other, and nodes sync peer-to-peer.
 
 One binary. No account. Your app defines what the events mean.
@@ -17,6 +21,8 @@ Clients ──HTTPS / JSON──┐
 Private backend ────────┘
 ```
 
+![Rabta architecture: clients and a private backend connect to one Rabta node over HTTPS and JSON; the node holds signed events and encrypted blobs and syncs peer-to-peer with other nodes](docs/assets/architecture.svg)
+
 ## Core concept
 
 Rabta is built from two primitives, and everything else is policy around them.
@@ -26,6 +32,8 @@ Rabta is built from two primitives, and everything else is policy around them.
 **Blobs are opaque, encrypted bytes.** A blob is any payload wrapped in a `RABTA1` container that the client encrypted before upload. It is addressed by the SHA-256 of its bytes, so it is deduplicated and immutable. The relay validates the container shape but never sees a key.
 
 **Events point at blobs.** An event lists blob hashes in `blobs`, tying metadata to payload: publish the encrypted blob, get its hash, then publish a signed event that references it. Readers filter events by collection, label, owner, or time, and fetch the blobs they need. A blob stays alive while a live event claims it.
+
+![The two primitives: an event is a signed JSON envelope with a SHA-256 id; a blob is an encrypted RABTA1 container addressed by the SHA-256 of its bytes; an event claims a blob by hash](docs/assets/primitives.svg)
 
 **Identity is a keypair, not an account.** Anyone can generate an Ed25519 key and publish under it. A signature proves *who wrote* an event; it does not grant or restrict access. Reads are open to anyone who can reach the node. Access control is a network concern: put the node behind HTTPS and an authenticating proxy.
 
@@ -39,6 +47,8 @@ A typical round trip:
 2. Client builds an envelope referencing that hash, canonicalizes it, signs the digest, and posts it to `/api/v1/events`.
 3. Another client lists or fetches events with `/api/v1/events`, verifies each signature against `owner`, and downloads referenced blobs.
 4. Optionally, nodes sync the same events and blobs to each other so either client can reach any replica.
+
+![Round trip: encrypt and upload a blob, sign and publish an event, list and verify events, fetch and decrypt blobs; peer sync optionally replicates everything](docs/assets/round-trip.svg)
 
 ## Quick start
 

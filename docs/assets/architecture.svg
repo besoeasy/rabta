@@ -1,0 +1,180 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 940" width="1600" height="940" role="img" aria-labelledby="archTitle archDesc">
+  <title id="archTitle">Rabta architecture</title>
+  <desc id="archDesc">Clients and a private backend connect over HTTPS and JSON to a Rabta node holding signed events, encrypted blobs, battery, policy and SQLite storage; the node syncs peer-to-peer with other nodes.</desc>
+  <defs>
+    <radialGradient id="archGlowA" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#a78bfa" stop-opacity=".16"/>
+      <stop offset="100%" stop-color="#a78bfa" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="archGlowB" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#d4ff7a" stop-opacity=".10"/>
+      <stop offset="100%" stop-color="#d4ff7a" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="archDots" width="26" height="26" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r="1" fill="#ffffff" fill-opacity=".10"/>
+    </pattern>
+    <marker id="archArrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#85858f"/>
+    </marker>
+    <marker id="archArrowLime" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#b9e86a"/>
+    </marker>
+  </defs>
+
+  <rect width="1600" height="940" fill="#08080c"/>
+  <ellipse cx="1250" cy="130" rx="560" ry="330" fill="url(#archGlowA)"/>
+  <ellipse cx="240" cy="760" rx="520" ry="300" fill="url(#archGlowB)"/>
+  <rect width="1600" height="940" fill="url(#archDots)"/>
+
+  <g font-family="Inter, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif">
+    <text x="80" y="96" font-size="18" letter-spacing="6" font-weight="600" fill="#d4ff7a" font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace">ARCHITECTURE</text>
+    <text x="80" y="150" font-size="44" font-weight="600" letter-spacing="-1" fill="#f5f5f7">One relay between everything</text>
+    <text x="80" y="196" font-size="24" fill="#9a9aa3">Clients and your private backend meet at one node. Nodes replicate to each other.</text>
+  </g>
+
+  <!-- left: clients and backend -->
+  <g font-family="Inter, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif">
+    <rect x="80" y="330" width="330" height="400" rx="20" fill="#ffffff" fill-opacity=".035" stroke="#ffffff" stroke-opacity=".10"/>
+    <text x="112" y="378" font-size="24" font-weight="600" fill="#f5f5f7">Clients &amp; backend</text>
+    <text x="112" y="404" font-size="15" fill="#8b8b95" font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace">HTTPS / JSON</text>
+
+    <g>
+      <rect x="104" y="424" width="282" height="62" rx="12" fill="#ffffff" fill-opacity=".04" stroke="#ffffff" stroke-opacity=".08"/>
+      <rect x="122" y="443" width="24" height="20" rx="3" fill="none" stroke="#a78bfa" stroke-width="1.6"/>
+      <path d="M122 449 h24" stroke="#a78bfa" stroke-width="1.6"/>
+      <circle cx="127" cy="447" r="1.2" fill="#a78bfa"/>
+      <text x="162" y="452" font-size="19" font-weight="500" fill="#e9e9ee">Web app</text>
+      <text x="162" y="472" font-size="14" fill="#85858f">dashboard + API</text>
+    </g>
+    <g>
+      <rect x="104" y="494" width="282" height="62" rx="12" fill="#ffffff" fill-opacity=".04" stroke="#ffffff" stroke-opacity=".08"/>
+      <rect x="127" y="513" width="15" height="22" rx="3.5" fill="none" stroke="#a78bfa" stroke-width="1.6"/>
+      <path d="M132 530 h5" stroke="#a78bfa" stroke-width="1.6" stroke-linecap="round"/>
+      <text x="162" y="522" font-size="19" font-weight="500" fill="#e9e9ee">Mobile app</text>
+      <text x="162" y="542" font-size="14" fill="#85858f">local-first clients</text>
+    </g>
+    <g>
+      <rect x="104" y="564" width="282" height="62" rx="12" fill="#ffffff" fill-opacity=".04" stroke="#ffffff" stroke-opacity=".08"/>
+      <path d="M134 586 l3.5 8.5 8.5 3.5 -8.5 3.5 -3.5 8.5 -3.5 -8.5 -8.5 -3.5 8.5 -3.5 z" fill="none" stroke="#a78bfa" stroke-width="1.5" stroke-linejoin="round"/>
+      <text x="162" y="592" font-size="19" font-weight="500" fill="#e9e9ee">AI agent</text>
+      <text x="162" y="612" font-size="14" fill="#85858f">shared memory</text>
+    </g>
+    <g>
+      <rect x="104" y="634" width="282" height="62" rx="12" fill="#ffffff" fill-opacity=".04" stroke="#ffffff" stroke-opacity=".08"/>
+      <rect x="123" y="653" width="22" height="8" rx="2" fill="none" stroke="#a78bfa" stroke-width="1.5"/>
+      <rect x="123" y="665" width="22" height="8" rx="2" fill="none" stroke="#a78bfa" stroke-width="1.5"/>
+      <circle cx="129" cy="657" r="1.2" fill="#a78bfa"/>
+      <circle cx="129" cy="669" r="1.2" fill="#a78bfa"/>
+      <text x="162" y="662" font-size="19" font-weight="500" fill="#e9e9ee">Private backend</text>
+      <text x="162" y="682" font-size="14" fill="#85858f">your own service</text>
+    </g>
+  </g>
+
+  <!-- arrow in -->
+  <g>
+    <line x1="414" y1="530" x2="530" y2="530" stroke="#85858f" stroke-width="1.8" marker-end="url(#archArrow)"/>
+    <text x="472" y="508" font-size="15" text-anchor="middle" fill="#9a9aa3" font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace">HTTPS</text>
+    <text x="472" y="558" font-size="15" text-anchor="middle" fill="#9a9aa3" font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace">JSON</text>
+  </g>
+
+  <!-- center: node -->
+  <g font-family="Inter, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif">
+    <rect x="540" y="260" width="700" height="500" rx="22" fill="#101016" stroke="#ffffff" stroke-opacity=".14"/>
+    <rect x="540" y="260" width="700" height="500" rx="22" fill="url(#archGlowA)" fill-opacity=".25"/>
+
+    <text x="572" y="316" font-size="30" font-weight="600" fill="#f5f5f7">Rabta node</text>
+    <text x="572" y="344" font-size="16" fill="#8b8b95">one binary · no account · self-hosted</text>
+    <g transform="translate(1090,292)">
+      <rect width="118" height="34" rx="17" fill="#ffffff" fill-opacity=".05" stroke="#ffffff" stroke-opacity=".12"/>
+      <circle cx="18" cy="17" r="4" fill="#4ade80"/>
+      <text x="30" y="22" font-size="14" fill="#d8d8de" font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace">online</text>
+    </g>
+
+    <rect x="572" y="372" width="636" height="46" rx="10" fill="#ffffff" fill-opacity=".04" stroke="#ffffff" stroke-opacity=".08"/>
+    <text x="592" y="401" font-size="16" fill="#b9b9c2" font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace">/api/v1  ·  events  ·  blobs  ·  node  ·  openapi</text>
+
+    <!-- events subcard -->
+    <rect x="572" y="438" width="304" height="190" rx="14" fill="#ffffff" fill-opacity=".045" stroke="#a78bfa" stroke-opacity=".35"/>
+    <text x="596" y="472" font-size="14" letter-spacing="3" font-weight="600" fill="#a78bfa" font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace">EVENTS</text>
+    <text x="596" y="504" font-size="22" font-weight="600" fill="#f5f5f7">Signed facts</text>
+    <g font-size="15" fill="#9a9aa3">
+      <text x="596" y="536">Ed25519 owner</text>
+      <text x="596" y="562">SHA-256 id</text>
+      <text x="596" y="588">collection · labels · TTL</text>
+      <text x="596" y="614">filter · paginate · ETag</text>
+    </g>
+
+    <!-- blobs subcard -->
+    <rect x="904" y="438" width="304" height="190" rx="14" fill="#ffffff" fill-opacity=".045" stroke="#d4ff7a" stroke-opacity=".32"/>
+    <text x="928" y="472" font-size="14" letter-spacing="3" font-weight="600" fill="#d4ff7a" font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace">BLOBS</text>
+    <text x="928" y="504" font-size="22" font-weight="600" fill="#f5f5f7">Encrypted payloads</text>
+    <g font-size="15" fill="#9a9aa3">
+      <text x="928" y="536">RABTA1 container</text>
+      <text x="928" y="562">content-addressed</text>
+      <text x="928" y="588">range reads</text>
+      <text x="928" y="614">the relay holds no keys</text>
+    </g>
+
+    <!-- bottom chips -->
+    <g font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="14" fill="#b9b9c2">
+      <g transform="translate(572,656)">
+        <rect width="146" height="36" rx="9" fill="#ffffff" fill-opacity=".04" stroke="#ffffff" stroke-opacity=".09"/>
+        <circle cx="17" cy="18" r="3.5" fill="#f5a623"/><text x="30" y="23">battery</text>
+      </g>
+      <g transform="translate(734,656)">
+        <rect width="134" height="36" rx="9" fill="#ffffff" fill-opacity=".04" stroke="#ffffff" stroke-opacity=".09"/>
+        <circle cx="17" cy="18" r="3.5" fill="#ff5c6c"/><text x="30" y="23">policy</text>
+      </g>
+      <g transform="translate(884,656)">
+        <rect width="132" height="36" rx="9" fill="#ffffff" fill-opacity=".04" stroke="#ffffff" stroke-opacity=".09"/>
+        <circle cx="17" cy="18" r="3.5" fill="#4ade80"/><text x="30" y="23">reaper</text>
+      </g>
+      <g transform="translate(1032,656)">
+        <rect width="132" height="36" rx="9" fill="#ffffff" fill-opacity=".04" stroke="#ffffff" stroke-opacity=".09"/>
+        <circle cx="17" cy="18" r="3.5" fill="#a78bfa"/><text x="30" y="23">sqlite</text>
+      </g>
+    </g>
+
+    <text x="572" y="724" font-size="15" fill="#85858f">keys are made by clients · the node checks the signature and stores the bytes</text>
+  </g>
+
+  <!-- arrow to peers -->
+  <g>
+    <line x1="1244" y1="510" x2="1296" y2="510" stroke="#b9e86a" stroke-width="1.8" stroke-dasharray="6 5" marker-start="url(#archArrowLime)" marker-end="url(#archArrowLime)"/>
+    <text x="1270" y="484" font-size="15" text-anchor="middle" fill="#b9e86a" font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace">peer</text>
+    <text x="1270" y="536" font-size="15" text-anchor="middle" fill="#8b8b95" font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace">sync</text>
+  </g>
+
+  <!-- right: other nodes -->
+  <g font-family="Inter, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif">
+    <rect x="1300" y="386" width="220" height="248" rx="18" fill="#ffffff" fill-opacity=".035" stroke="#ffffff" stroke-opacity=".10"/>
+    <text x="1326" y="428" font-size="20" font-weight="600" fill="#f5f5f7">Other nodes</text>
+    <text x="1326" y="450" font-size="14" fill="#85858f">up to 4 peers</text>
+    <g>
+      <rect x="1326" y="472" width="168" height="44" rx="10" fill="#ffffff" fill-opacity=".04" stroke="#ffffff" stroke-opacity=".08"/>
+      <circle cx="1348" cy="494" r="4" fill="#4ade80"/>
+      <text x="1362" y="499" font-size="15" fill="#d8d8de" font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace">node-b</text>
+    </g>
+    <g>
+      <rect x="1326" y="526" width="168" height="44" rx="10" fill="#ffffff" fill-opacity=".04" stroke="#ffffff" stroke-opacity=".08"/>
+      <circle cx="1348" cy="548" r="4" fill="#4ade80"/>
+      <text x="1362" y="553" font-size="15" fill="#d8d8de" font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace">node-c</text>
+    </g>
+    <g>
+      <rect x="1326" y="580" width="168" height="34" rx="9" fill="none" stroke="#ffffff" stroke-opacity=".10" stroke-dasharray="5 4"/>
+      <text x="1410" y="602" font-size="14" text-anchor="middle" fill="#85858f" font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace">node-d</text>
+    </g>
+  </g>
+
+  <!-- bottom caption -->
+  <g font-family="Inter, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif">
+    <rect x="80" y="828" width="1440" height="56" rx="14" fill="#ffffff" fill-opacity=".03" stroke="#ffffff" stroke-opacity=".08"/>
+    <circle cx="112" cy="856" r="4" fill="#a78bfa"/>
+    <text x="128" y="862" font-size="17" fill="#b9b9c2">Events are facts.</text>
+    <circle cx="330" cy="856" r="4" fill="#d4ff7a"/>
+    <text x="346" y="862" font-size="17" fill="#b9b9c2">Blobs are payloads.</text>
+    <circle cx="570" cy="856" r="4" fill="#4ade80"/>
+    <text x="586" y="862" font-size="17" fill="#b9b9c2">The node is a relay, not an app.</text>
+    <text x="1490" y="862" text-anchor="end" font-size="15" fill="#6f6f7a" font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace">rabta.space</text>
+  </g>
+</svg>
