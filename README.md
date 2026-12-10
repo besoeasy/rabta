@@ -29,19 +29,19 @@ Rabta is built from two primitives, and everything else is policy around them.
 
 **Events are signed, immutable facts.** An event is a small JSON envelope: a `collection`, `labels`, timestamps, an `owner` public key, optional blob references, and an opaque `data` object. Its id is the SHA-256 of the canonical envelope, and its `sig` is an Ed25519 signature by the owner over that digest. The node checks the math and stores it; it never interprets `data`. Two identical envelopes are the same event, so publishing is idempotent.
 
-**Blobs are opaque, encrypted bytes.** A blob is any payload wrapped in a `RABTA1` container that the client encrypted before upload. It is addressed by the SHA-256 of its bytes, so it is deduplicated and immutable. The relay validates the container shape but never sees a key.
+**Blobs are opaque, encrypted bytes.** A blob is any payload wrapped in a `RABTA1` container that the client encrypted before upload. It is addressed by the SHA-256 of its bytes, so it is deduplicated and immutable.
 
 **Events point at blobs.** An event lists blob hashes in `blobs`, tying metadata to payload: publish the encrypted blob, get its hash, then publish a signed event that references it. Readers filter events by collection, label, owner, or time, and fetch the blobs they need. A blob stays alive while a live event claims it.
 
 ![The two primitives: an event is a signed JSON envelope with a SHA-256 id; a blob is an encrypted RABTA1 container addressed by the SHA-256 of its bytes; an event claims a blob by hash](docs/assets/primitives.svg)
 
-**Identity is a keypair, not an account.** Anyone can generate an Ed25519 key and publish under it. A signature proves *who wrote* an event; it does not grant or restrict access. Reads are open to anyone who can reach the node. Access control is a network concern: put the node behind HTTPS and an authenticating proxy.
+**Identity is a keypair, not an account.** Anyone can generate an Ed25519 key and publish under it. A signature proves *who wrote* an event; it does not grant or restrict access. Reads are open to anyone who can reach the node (see [Security and data lifetime](#security-and-data-lifetime)).
 
-**The node is a relay, not an app.** It does not know what a "chat message" or "agent memory" is. Your client defines meaning, signs writes, encrypts payloads, verifies what it reads, and retries when a node is unreachable. Nodes replicate events and blobs to each other over signed peer sync, but your app still chooses which node to talk to.
+**The node is a relay, not an app.** It does not know what a "chat message" or "agent memory" is. Your client defines meaning, signs writes, encrypts payloads, verifies what it reads, and retries when a node is unreachable.
 
-**Storage is bounded and temporary.** Every event carries `expires_at`, and storage pressure evicts the least valuable data first. There is no maximum TTL — how long data lives is the publisher's choice, and under pressure the events with the most remaining lifetime (`reclaimable_bytes × remaining_hours`) go first, so near-expiry data is protected. Rabta is a shared rendezvous point and cache, not a system of record or a backup: keep durable copies elsewhere.
+**Storage is bounded and temporary.** Every event carries `expires_at` (see [Limits](api.md#limits)); under pressure, events with the most remaining lifetime go first, so near-expiry data is protected (see [Storage and retention](api.md#storage-and-retention)).
 
-![Storage and eviction: charged bytes are live envelopes plus claimed blobs against the STORAGE budget, with admission at 100% and eviction stopping at a 95% target; every 300s the reaper expires first, then evicts by reclaimable bytes times remaining hours; POLICY exempts pressure eviction but not expiry; unclaimed blobs are capped at 10% of the budget and 100 blobs for 6 hours; there is no maximum TTL](docs/assets/storage-eviction.svg)
+![Storage and eviction: charged bytes against the STORAGE budget; the reaper expires first, then evicts under pressure; POLICY exempts pressure eviction but not expiry](docs/assets/storage-eviction.svg)
 
 A typical round trip:
 
@@ -54,7 +54,7 @@ A typical round trip:
 
 ### Peer sync
 
-Nodes replicate events and blobs to each other over signed `POST /sync/v1` requests: they reconcile range summaries first, then move only what differs. It is replication, not failover.
+Nodes replicate events and blobs to each other over signed `POST /sync/v1` requests: they reconcile range summaries first, then move only what differs. See [Peer sync](api.md#peer-sync).
 
 ![Peer sync between two nodes: a signed request with node key, timestamp, nonce and body hash; range reconciliation; a response with up to 100 events, known ids, missing blobs and battery; ingest dedup and blob retry/backoff](docs/assets/peer-sync.svg)
 
@@ -79,9 +79,9 @@ Publish your first event with the signing example in the [API reference](api.md#
 ## What you get
 
 - **Signed, immutable events** — Ed25519 authors, SHA-256 ids, canonical JSON, collection and label filters, cursor pagination, ETags.
-- **Client-encrypted blobs** — content-addressed, range requests, attached to events. The relay never sees keys.
-- **TTL and retention** — no maximum TTL (lifetime is the publisher's choice); events expire, storage is bounded, and pressure eviction removes the data with the most remaining storage-time burden first.
-- **Peer sync** — up to 4 nodes replicate to each other with signed node-to-node requests.
+- **Client-encrypted blobs** — content-addressed, range requests, attached to events.
+- **TTL and retention** — bounded storage with expiry-first reaping and pressure eviction (see [Storage and retention](api.md#storage-and-retention)).
+- **Peer sync** — nodes replicate to each other with signed requests.
 - **Battery** — writes cost a regenerating budget, a built-in rate limit instead of an account system.
 - **Dashboard and OpenAPI** — a live status page plus `/api/v1/openapi.json` for agents and generators.
 
@@ -99,20 +99,18 @@ Publish your first event with the signing example in the [API reference](api.md#
 | A primary relational database | No. It is an event log with filters and TTL, not a query engine. |
 | Real-time media (WebRTC) | No. It is store-and-forward, not audio/video. |
 | Push notifications | No. Clients poll with ETags. |
-| Backup | No. Events expire and can be evicted under pressure. |
-| Multi-tenant auth | No. Put it behind an authenticating proxy. |
+| Backup | No. See [Security and data lifetime](#security-and-data-lifetime). |
+| Multi-tenant auth | No. See [Security and data lifetime](#security-and-data-lifetime). |
 
 ## Security and data lifetime
 
 - **No accounts.** Anyone who can reach the node can read events and publish under a key they control. A signature identifies an author, not authorization. Put internet-facing nodes behind HTTPS and an authenticating proxy.
 - **`data` is not encrypted for you.** Encrypt sensitive fields client-side.
-- **Blobs must be client-encrypted.** The relay never sees keys.
-- **Events expire and can be evicted under storage pressure.** Rabta is not a backup.
+- **Blobs must be client-encrypted.** The relay never sees keys (see [Encrypted blobs](api.md#encrypted-blobs)).
+- **Events expire and can be evicted under storage pressure.** Rabta is not a backup; keep durable copies elsewhere.
 - **Peer sync is not failover.** Your app picks a reachable relay and handles retries.
-- **`POST /sync/v1` is internal node-to-node replication**, not a client or agent API.
-- **Rabta is a data backend, not an app server.**
-
-Deployment pattern: run Rabta on a private network or beside a reverse proxy that handles TLS and authentication.
+- **`POST /sync/v1` is internal node-to-node replication**, not a client or agent API (see [Peer sync](api.md#peer-sync)).
+- **Rabta is a data backend, not an app server.** Run it on a private network or beside a reverse proxy that handles TLS and authentication.
 
 ## Configuration
 
