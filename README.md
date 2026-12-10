@@ -41,6 +41,8 @@ Rabta is built from two primitives, and everything else is policy around them.
 
 **Storage is bounded and temporary.** Every event carries `expires_at`, and storage pressure evicts the least valuable data first. There is no maximum TTL — how long data lives is the publisher's choice, and under pressure the events with the most remaining lifetime (`reclaimable_bytes × remaining_hours`) go first, so near-expiry data is protected. Rabta is a shared rendezvous point and cache, not a system of record or a backup: keep durable copies elsewhere.
 
+![Storage and eviction: charged bytes are live envelopes plus claimed blobs against the STORAGE budget, with admission at 100% and eviction stopping at a 95% target; every 300s the reaper expires first, then evicts by reclaimable bytes times remaining hours; POLICY exempts pressure eviction but not expiry; unclaimed blobs are capped at 10% of the budget and 100 blobs for 6 hours; there is no maximum TTL](docs/assets/storage-eviction.svg)
+
 A typical round trip:
 
 1. Client encrypts a payload, uploads it with `PUT /api/v1/blobs`, and receives a hash.
