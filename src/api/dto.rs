@@ -64,7 +64,6 @@ wire_primitive!(
     ObjectBuilder::new()
         .schema_type(Type::Integer)
         .format(Some(SchemaFormat::KnownFormat(KnownFormat::Int64)))
-        .description(Some("Unix seconds."))
 );
 
 // ---------------------------------------------------------------------------
@@ -74,20 +73,16 @@ wire_primitive!(
 /// `GET /api/v1/health` success body.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct HealthResponse {
-    /// Always `ok` on a 200.
     pub status: HealthStatus,
     /// Lowercase hex SHA-256 of the node's Ed25519 public key.
     #[schema(pattern = "^[0-9a-f]{64}$")]
     pub node_id: String,
-    /// Live events.
     #[schema(minimum = 0)]
     pub live_events: i64,
-    /// Live blobs.
     #[schema(minimum = 0)]
     pub live_blobs: i64,
 }
 
-/// Liveness outcome.
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum HealthStatus {
@@ -98,7 +93,6 @@ pub enum HealthStatus {
 /// `GET /api/v1/health` failure body.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct HealthError {
-    /// Always `error`.
     pub status: HealthStatus,
 }
 
@@ -109,7 +103,6 @@ pub struct ApiIndex {
     pub version: String,
     pub api_version: String,
     pub base_path: String,
-    pub description: String,
     #[schema(pattern = "^[0-9a-f]{64}$")]
     pub node_id: String,
     #[schema(pattern = "^ed25519:[0-9a-f]{64}$")]
@@ -265,9 +258,7 @@ pub struct StatsLargestEvent {
     pub envelope_bytes: i64,
     #[schema(minimum = 0)]
     pub blob_bytes: i64,
-    /// Event creation time.
     pub created_at: Timestamp,
-    /// Event expiry time.
     pub expires_at: Timestamp,
     /// Remaining lifetime in whole hours at snapshot time (minimum 1).
     #[schema(minimum = 1)]
@@ -293,11 +284,9 @@ pub struct StatsLocalBattery {
     pub remaining: f64,
     #[schema(minimum = 0)]
     pub max: f64,
-    /// The enforced tier.
     pub mode: BatteryMode,
 }
 
-/// The enforced battery tier.
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum BatteryMode {

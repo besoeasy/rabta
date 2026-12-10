@@ -140,7 +140,7 @@ pub async fn ui_asset(
             bytes,
         )
             .into_response(),
-        None => StatusCode::NOT_FOUND.into_response(),
+        None => crate::error::ApiError::not_found("no such asset").into_response(),
     }
 }
 
@@ -208,7 +208,6 @@ fn index_json(n: &AppState) -> dto::ApiIndex {
         version: env!("CARGO_PKG_VERSION").to_string(),
         api_version: routes::API_VERSION.to_string(),
         base_path: routes::PREFIX.to_string(),
-        description: "shared data relay for local-first apps with signed events, peer sync, and client-encrypted blobs".to_string(),
         node_id: n.identity.node_id_hex(),
         public_key: n.identity.public_key_string(),
         routes: route_descriptions().clone(),
@@ -487,6 +486,13 @@ pub async fn node_header(
     if let Ok(value) = axum::http::HeaderValue::from_bytes(node_id.as_bytes()) {
         res.headers_mut().insert("x-rabta-node-id", value);
     }
+    // Every response body carries an explicit media type; stop browsers
+    // from sniffing a different one (handlers already set it on the
+    // event/blob downloads — this covers health, index, node, errors).
+    res.headers_mut().insert(
+        "x-content-type-options",
+        header::HeaderValue::from_static("nosniff"),
+    );
     res
 }
 
@@ -592,6 +598,14 @@ mod tests {
                 .unwrap(),
             "abc123"
         );
+        assert_eq!(
+            ok.headers()
+                .get("x-content-type-options")
+                .unwrap()
+                .to_str()
+                .unwrap(),
+            "nosniff"
+        );
 
         let missing = app
             .oneshot(
@@ -611,6 +625,15 @@ mod tests {
                 .to_str()
                 .unwrap(),
             "abc123"
+        );
+        assert_eq!(
+            missing
+                .headers()
+                .get("x-content-type-options")
+                .unwrap()
+                .to_str()
+                .unwrap(),
+            "nosniff"
         );
     }
 

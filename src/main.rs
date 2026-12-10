@@ -268,13 +268,18 @@ pub(crate) fn router(state: AppState) -> Router {
         .route(routes::EVENT_SIZE, get(api::events::size))
         .route(routes::BLOB_BY_HASH, get(api::blob_get::get))
         .route(routes::BLOB_BY_HASH, head(api::blob_get::head))
-        .layer(make_timeout())
-        .merge(Router::new().route(routes::BLOBS, put(api::blobs_api::put).layer(big)));
+        .merge(Router::new().route(routes::BLOBS, put(api::blobs_api::put).layer(big)))
+        // JSON envelope for unmatched paths and wrong methods, set before
+        // the timeout layer wraps the routes into plain services.
+        .method_not_allowed_fallback(method_not_allowed)
+        .fallback(route_not_found)
+        .layer(make_timeout());
 
     // Peer replication lives outside the public API prefix on purpose: it is
     // an internal node-to-node protocol, not a client or agent API.
     let sync_router = Router::new()
         .route(routes::SYNC, post(api::sync::handle).layer(big))
+        .method_not_allowed_fallback(method_not_allowed)
         .layer(make_timeout());
 
     let node_id = state.identity.node_id_hex();
@@ -286,6 +291,8 @@ pub(crate) fn router(state: AppState) -> Router {
         .route(routes::METRICS, get(telemetry::metrics))
         .merge(sync_router)
         .nest(routes::PREFIX, v1)
+        .method_not_allowed_fallback(method_not_allowed)
+        .fallback(route_not_found)
         .with_state(state)
         .layer(axum::middleware::from_fn_with_state(
             node_id,
@@ -303,6 +310,21 @@ pub(crate) fn router(state: AppState) -> Router {
         )
 }
 
+/// Unmatched path: same JSON envelope as every handled failure.
+async fn route_not_found() -> axum::response::Response {
+    use axum::response::IntoResponse;
+    crate::error::ApiError::not_found("no such route").into_response()
+}
+
+/// Path exists but method does not: same JSON envelope, code `method_not_allowed`.
+async fn method_not_allowed() -> axum::response::Response {
+    use axum::response::IntoResponse;
+    crate::error::ApiError::method_not_allowed().into_response()
+}
+
+/// Methods this router actually implements (no DELETE routes exist).
+const CORS_ALLOW_METHODS: &str = "GET, POST, PUT, HEAD, OPTIONS";
+
 async fn cors_middleware(
     req: axum::extract::Request,
     next: axum::middleware::Next,
@@ -311,10 +333,7 @@ async fn cors_middleware(
         return axum::response::Response::builder()
             .status(axum::http::StatusCode::NO_CONTENT)
             .header("access-control-allow-origin", "*")
-            .header(
-                "access-control-allow-methods",
-                "GET, POST, PUT, DELETE, HEAD, OPTIONS",
-            )
+            .header("access-control-allow-methods", CORS_ALLOW_METHODS)
             .header("access-control-allow-headers", "*")
             .header("access-control-max-age", "86400")
             .body(axum::body::Body::empty())
@@ -328,7 +347,7 @@ async fn cors_middleware(
     );
     h.insert(
         "access-control-allow-methods",
-        axum::http::HeaderValue::from_static("GET, POST, PUT, DELETE, HEAD, OPTIONS"),
+        axum::http::HeaderValue::from_static(CORS_ALLOW_METHODS),
     );
     h.insert(
         "access-control-allow-headers",
@@ -400,6 +419,99 @@ mod tests {
             "{} is not mounted",
             routes::SYNC
         );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Unmatched paths and wrong methods answer with the same JSON error
+    /// envelope as handled failures, on every router (root, nested v1,
+    /// merged sync), and still carry the node-id/CORS headers.
+    #[tokio::test]
+    async fn unmatched_and_wrong_method_return_json_envelope() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let dir =
+            std::env::temp_dir().join(format!("rabta-fallback-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let cfg = crate::config::Config::test_cfg(&dir, 1_000_000);
+        let identity = crate::identity::NodeIdentity::generate();
+        let db = crate::db::Db::open(&dir);
+        let access = crate::store::blobs::AccessTracker::spawn(db.clone());
+        let state = crate::api::Node::new(cfg, db, identity, access.tracker);
+        let app = router(state);
+
+        async fn body_of(res: axum::response::Response) -> serde_json::Value {
+            let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            serde_json::from_slice(&bytes).unwrap()
+        }
+        let request = |method: axum::http::Method, uri: &str| {
+            axum::http::Request::builder()
+                .method(method)
+                .uri(uri)
+                .body(axum::body::Body::empty())
+                .unwrap()
+        };
+
+        // Unknown routes: outside the prefix and inside the nested v1 router.
+        for uri in ["/nope", "/api/v1/nope"] {
+            let res = app
+                .clone()
+                .oneshot(request(axum::http::Method::GET, uri))
+                .await
+                .unwrap();
+            assert_eq!(res.status(), axum::http::StatusCode::NOT_FOUND, "{uri}");
+            assert_eq!(body_of(res).await["code"], "not_found", "{uri}");
+        }
+
+        // Wrong methods on known paths, covering root, nested v1, the
+        // merged blob route, and the merged sync router.
+        for (method, uri) in [
+            (axum::http::Method::POST, "/api/v1/health"),
+            (axum::http::Method::GET, "/api/v1/blobs"),
+            (axum::http::Method::DELETE, "/api/v1/events"),
+            (axum::http::Method::GET, routes::SYNC),
+            (axum::http::Method::POST, "/"),
+        ] {
+            let res = app.clone().oneshot(request(method, uri)).await.unwrap();
+            assert_eq!(
+                res.status(),
+                axum::http::StatusCode::METHOD_NOT_ALLOWED,
+                "{uri}"
+            );
+            let (parts, _body) = res.into_parts();
+            assert!(parts.headers.contains_key("x-rabta-node-id"), "{uri}");
+            assert_eq!(
+                parts.headers.get("x-content-type-options").unwrap(),
+                "nosniff",
+                "{uri}"
+            );
+            let res = axum::response::Response::from_parts(parts, _body);
+            assert_eq!(body_of(res).await["code"], "method_not_allowed", "{uri}");
+        }
+
+        // CORS preflight advertises only implemented methods.
+        let res = app
+            .oneshot(
+                axum::http::Request::builder()
+                    .method(axum::http::Method::OPTIONS)
+                    .uri("/api/v1/events")
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let allow = res
+            .headers()
+            .get("access-control-allow-methods")
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert_eq!(allow, "GET, POST, PUT, HEAD, OPTIONS");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

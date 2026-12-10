@@ -18,7 +18,7 @@ Quick start: [README](README.md).
 
 ## Errors
 
-Every handled failure returns `{"error": "…", "code": "…"}`. One exception: when `GET /api/v1/health` cannot probe the store it returns `500 {"status":"error"}` instead. Unknown routes and wrong methods are answered by the framework with an empty body (404/405) before any handler runs.
+Every failure returns `{"error": "…", "code": "…"}` — including unknown routes (`404 not_found`) and wrong methods on known paths (`405 method_not_allowed`). One exception: when `GET /api/v1/health` cannot probe the store it returns `500 {"status":"error"}` instead.
 
 | Code | Status | Meaning |
 | --- | --- | --- |
@@ -40,7 +40,8 @@ Every handled failure returns `{"error": "…", "code": "…"}`. One exception: 
 | `busy` | 429 | Upload slots or temp-file budget exhausted. |
 | `battery_empty` | 429 | Battery below the floor for this write. `Retry-After` gives the wait. |
 | `timeout` | 408 | Request body stalled past its deadline (publish: 15s overall; blob upload: 30s between chunks plus a size-scaled overall deadline; sync: 60s). |
-| `not_found` | 404 | Unknown, expired, or malformed resource id. |
+| `not_found` | 404 | Unknown, expired, or malformed resource id; or unknown route. |
+| `method_not_allowed` | 405 | Known path, unsupported method. |
 | `internal` | 500 | Storage or filesystem failure. |
 
 ## Event envelope
@@ -148,7 +149,7 @@ Anything else is `400 blob_not_encrypted`. `201` with `Location` for new bytes, 
 
 `GET /api/v1/health` — `{"status":"ok","node_id":"…","live_events":6,"live_blobs":3}`. When the store probe fails: `500 {"status":"error"}` (see Errors).
 
-`GET /api/v1` — route index: `{"service","version","api_version","base_path","description","node_id","public_key","routes"}` where `routes` maps `"METHOD /api/v1/path"` to a short description. Public API routes only — sync and metrics are not listed.
+`GET /api/v1` — route index: `{"service","version","api_version","base_path","node_id","public_key","routes"}` where `routes` maps `"METHOD /api/v1/path"` to the operation's OpenAPI summary. Public API routes only — sync and metrics are not listed.
 
 `GET /api/v1/node` — identity, `limits`, `storage`, `reaper`, `eviction`, `upload`, and `peers`. Read `storage` when a write is refused:
 

@@ -126,6 +126,13 @@ impl ApiError {
     pub fn not_found(msg: impl Into<String>) -> ApiError {
         ApiError::new(StatusCode::NOT_FOUND, "not_found", msg)
     }
+    pub fn method_not_allowed() -> ApiError {
+        ApiError::new(
+            StatusCode::METHOD_NOT_ALLOWED,
+            "method_not_allowed",
+            "method not allowed",
+        )
+    }
     pub fn internal(msg: impl Into<String>) -> ApiError {
         // Callers pass diagnostic detail (usually raw storage errors) for
         // the server log; clients only ever see the generic message —
