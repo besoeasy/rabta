@@ -228,7 +228,6 @@ fn index_json(n: &AppState) -> dto::ApiIndex {
     tag = "ops",
     operation_id = "getHealth",
     summary = "Liveness probe",
-    description = "Returns 200 when the process and embedded SQLite are usable.",
     responses(
         (status = 200, description = "The node is alive.", body = dto::HealthResponse),
         (status = 500, description = "The embedded SQLite probe failed; the node is not usable.", body = dto::HealthError),
@@ -275,7 +274,7 @@ pub async fn health(State(n): State<AppState>) -> impl IntoResponse {
     tag = "ops",
     operation_id = "getNodeIdentity",
     summary = "This node's identity",
-    description = "Ed25519 identity for identification and multi-node operations, generated fresh at boot. Identification only: it is not an authorization key, and events remain owner-signed. The same id appears in `GET /api/v1/`, `GET /api/v1/health`, and the `X-Rabta-Node-Id` response header.",
+    description = "This node's identity and runtime snapshot.",
     responses(
         (status = 200, description = "The node identity and runtime snapshot.", body = dto::NodeIdentity),
     ),

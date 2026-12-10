@@ -88,7 +88,6 @@ impl TryFrom<EventsCountGetParams> for CountQuery {
     tag = "events",
     operation_id = "countEventsGet",
     summary = "Count live events via query parameters",
-    description = "Counts live, unexpired envelopes matching query parameters. Returns an uncached fresh count.",
     params(EventsCountGetParams),
     responses(
         (status = 200, description = "Number of matching live events.", body = dto::EventCount),

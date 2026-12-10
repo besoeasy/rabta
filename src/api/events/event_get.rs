@@ -26,11 +26,11 @@ use crate::types::EventId;
     responses(
         (status = 200, description = "The stored canonical envelope.", body = dto::EventEnvelope,
             headers(
-                ("ETag" = String, description = "Quoted event id."),
-                ("X-Content-Type-Options" = String, description = "Always `nosniff`."),
+                ("ETag" = String),
+                ("X-Content-Type-Options" = String),
             )),
         (status = 304, description = "The client's ETag matches; no body.",
-            headers(("ETag" = String, description = "Quoted event id."))),
+            headers(("ETag" = String))),
         (status = 404, description = "Invalid, unknown, or expired event id (`not_found`).", body = crate::error::ErrorBody),
     ),
 )]
@@ -42,8 +42,7 @@ pub async fn get_one(
     run(get_one_inner(n, headers, id).await)
 }
 async fn get_one_inner(n: AppState, headers: HeaderMap, id: String) -> ApiResult<Response> {
-    let idb =
-        EventId::from_hex_lenient(&id).map_err(|_| ApiError::not_found("not a valid event id"))?;
+    let idb = EventId::from_hex_lenient(&id).map_err(|_| ApiError::not_found("no such event"))?;
     let now = reaper::now();
     let row =
         n.db.read(move |c: &Connection| queries::get_event(c, &idb))
@@ -53,7 +52,7 @@ async fn get_one_inner(n: AppState, headers: HeaderMap, id: String) -> ApiResult
         return Err(ApiError::not_found("no such event"));
     };
     if row.expires_at.get() <= now {
-        return Err(ApiError::not_found("event expired"));
+        return Err(ApiError::not_found("no such event"));
     }
     let id_hex = row.id.to_hex();
     if if_none_match_ok(&headers, &id_hex) {
@@ -92,8 +91,7 @@ pub async fn size(State(n): State<AppState>, Path(id): Path<String>) -> Response
     run(size_inner(n, id).await)
 }
 async fn size_inner(n: AppState, id: String) -> ApiResult<Response> {
-    let idb =
-        EventId::from_hex_lenient(&id).map_err(|_| ApiError::not_found("not a valid event id"))?;
+    let idb = EventId::from_hex_lenient(&id).map_err(|_| ApiError::not_found("no such event"))?;
     let now = reaper::now();
     let row =
         n.db.read(move |c: &Connection| queries::get_event(c, &idb))
@@ -103,7 +101,7 @@ async fn size_inner(n: AppState, id: String) -> ApiResult<Response> {
         return Err(ApiError::not_found("no such event"));
     };
     if row.expires_at.get() <= now {
-        return Err(ApiError::not_found("event expired"));
+        return Err(ApiError::not_found("no such event"));
     }
     let attachment_bytes =
         n.db.read(move |c: &Connection| queries::attached_blob_bytes(c, &idb))

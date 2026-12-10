@@ -66,7 +66,6 @@ pub struct ApiDoc;
     tag = "meta",
     operation_id = "getOpenApi",
     summary = "OpenAPI description of this API",
-    description = "This document. Paths are relative to the `/api/v1` server URL.",
     responses(
         (status = 200, description = "The OpenAPI 3.1 document.", body = serde_json::Value),
     ),

@@ -94,10 +94,8 @@ async fn sync_inner(
                     .map_err(|e| ApiError::internal(format!("battery refill: {e}")))?;
                 if !refill.sync_admitted() {
                     let secs = refill.retry_after_to(SYNC_FLOOR).max(1);
-                    return Err(ApiError::battery_empty(format!(
-                        "sync disabled; battery below 75%; retry after {secs}s"
-                    ))
-                    .with_retry_after(secs));
+                    return Err(ApiError::battery_empty("sync disabled; battery below 75%")
+                        .with_retry_after(secs));
                 }
 
                 // Ingest pushed events in one transaction (mirrors local

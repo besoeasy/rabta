@@ -356,11 +356,11 @@ pub(super) async fn list_inner(n: AppState, p: ListQuery) -> ApiResult<Response>
     responses(
         (status = 200, description = "One page of matching envelopes.", body = dto::EventList,
             headers(
-                ("ETag" = String, description = "Cache validator for this page."),
-                ("Cache-Control" = String, description = "Always `public, no-cache`."),
+                ("ETag" = String),
+                ("Cache-Control" = String),
             )),
         (status = 304, description = "Not Modified. Cached response is still fresh.",
-            headers(("ETag" = String, description = "Cache validator for this page."))),
+            headers(("ETag" = String))),
         (status = 400, description = "Invalid label, owner, cursor, or query parameters (`bad_label`, `bad_owner`, `bad_json`).", body = crate::error::ErrorBody),
         (status = 500, description = "Storage failure (`internal`).", body = crate::error::ErrorBody),
     ),

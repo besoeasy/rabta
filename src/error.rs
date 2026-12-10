@@ -76,7 +76,7 @@ impl ApiError {
         ApiError::new(
             StatusCode::BAD_REQUEST,
             "blob_not_encrypted",
-            "blob is not a RABTA1 client-encrypted container (magic RABTA1, version 1, salt 16B, ciphertext >=25B, tag 16B); the relay stores client-encrypted blobs only",
+            "not a RABTA1 container",
         )
     }
     pub fn replay(msg: impl Into<String>) -> ApiError {
@@ -177,8 +177,7 @@ mod tests {
     #[test]
     fn retry_after_is_sent_as_a_header() {
         use axum::response::IntoResponse;
-        let err = ApiError::battery_empty("battery below ingress floor; retry after 42s")
-            .with_retry_after(42);
+        let err = ApiError::battery_empty("battery below ingress floor").with_retry_after(42);
         let resp = err.into_response();
         assert_eq!(resp.status(), StatusCode::TOO_MANY_REQUESTS);
         assert_eq!(resp.headers().get("retry-after").unwrap(), "42");

@@ -23,11 +23,11 @@ use crate::store::ingest::quota_err;
     tag = "blobs",
     operation_id = "uploadBlob",
     summary = "Upload a client-encrypted blob container",
-    description = "Accepts only a `RABTA1` client-encrypted container (magic `RABTA1`, version 1, 16-byte salt, AEAD ciphertext of at least 25 bytes, 16-byte tag; minimum 64 bytes total). The relay validates shape and never learns a key. The hash address is SHA-256 over the wrapped bytes. Re-uploading the same bytes is deduplicated.",
+    description = "Upload a client-encrypted `RABTA1` container; its SHA-256 is the blob hash.",
     request_body(content = Vec<u8>, content_type = "application/octet-stream", description = "The wrapped `RABTA1` container bytes."),
     responses(
         (status = 201, description = "Blob stored.", body = dto::BlobUploadResponse,
-            headers(("Location" = String, description = "Versioned download path for this blob."))),
+            headers(("Location" = String))),
         (status = 200, description = "The blob already existed; access metadata was refreshed.", body = dto::BlobUploadResponse),
         (status = 400, description = "Empty body, a failed body stream, or a body that is not a `RABTA1` client-encrypted container (`empty_body`, `bad_body`, `blob_not_encrypted`).", body = crate::error::ErrorBody),
         (status = 408, description = "The body stalled or exceeded the overall upload deadline (`timeout`).", body = crate::error::ErrorBody),

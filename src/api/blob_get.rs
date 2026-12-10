@@ -88,22 +88,22 @@ fn record_read(n: &AppState, hash: BlobHash, last_access_at: i64, now: i64) {
     responses(
         (status = 200, description = "The full blob, or the full blob when a range is unsatisfiable.", body = Vec<u8>,
             headers(
-                ("Content-Type" = String, description = "Always `application/octet-stream`."),
-                ("ETag" = String, description = "Quoted blob hash."),
-                ("Cache-Control" = String, description = "Always `public, max-age=3600`."),
-                ("Accept-Ranges" = String, description = "Always `bytes`."),
-                ("X-Content-Type-Options" = String, description = "Always `nosniff`."),
-                ("Content-Length" = i64, description = "Blob size in bytes."),
+                ("Content-Type" = String),
+                ("ETag" = String),
+                ("Cache-Control" = String),
+                ("Accept-Ranges" = String),
+                ("X-Content-Type-Options" = String),
+                ("Content-Length" = i64),
             )),
         (status = 206, description = "The requested byte range.", body = Vec<u8>,
             headers(
                 ("Content-Range" = String, description = "The served byte range and full size."),
-                ("Content-Length" = i64, description = "Range length in bytes."),
+                ("Content-Length" = i64),
             )),
         (status = 304, description = "The client's ETag matches; no body.",
             headers(
-                ("ETag" = String, description = "Quoted blob hash."),
-                ("Cache-Control" = String, description = "Always `public, max-age=3600`."),
+                ("ETag" = String),
+                ("Cache-Control" = String),
             )),
         (status = 404, description = "Unknown, expired, or malformed hash (`not_found`).", body = crate::error::ErrorBody),
         (status = 500, description = "Storage failure (`internal`).", body = crate::error::ErrorBody),
@@ -131,16 +131,16 @@ pub async fn get(
     responses(
         (status = 200, description = "The blob exists; headers describe it.",
             headers(
-                ("Content-Type" = String, description = "Always `application/octet-stream`."),
-                ("ETag" = String, description = "Quoted blob hash."),
-                ("Cache-Control" = String, description = "Always `public, max-age=3600`."),
-                ("Accept-Ranges" = String, description = "Always `bytes`."),
-                ("Content-Length" = i64, description = "Blob size in bytes."),
+                ("Content-Type" = String),
+                ("ETag" = String),
+                ("Cache-Control" = String),
+                ("Accept-Ranges" = String),
+                ("Content-Length" = i64),
             )),
         (status = 304, description = "The client's ETag matches; no body.",
             headers(
-                ("ETag" = String, description = "Quoted blob hash."),
-                ("Cache-Control" = String, description = "Always `public, max-age=3600`."),
+                ("ETag" = String),
+                ("Cache-Control" = String),
             )),
         (status = 404, description = "Unknown, expired, or malformed hash (`not_found`).", body = crate::error::ErrorBody),
         (status = 500, description = "Storage failure (`internal`).", body = crate::error::ErrorBody),
@@ -160,8 +160,8 @@ async fn get_inner(
     hash_hex: String,
     head: bool,
 ) -> ApiResult<Response> {
-    let hash = BlobHash::from_hex_lenient(&hash_hex)
-        .map_err(|_| ApiError::not_found("not a valid blob hash"))?;
+    let hash =
+        BlobHash::from_hex_lenient(&hash_hex).map_err(|_| ApiError::not_found("no such blob"))?;
     let hash_hex = hash.to_hex();
     let now = crate::store::reaper::now();
 

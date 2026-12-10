@@ -4,11 +4,10 @@ use crate::store::events::{self, ParsedEvent};
 use crate::sync::battery::{self, BatteryState, EVENT_COST, SYNC_BATTERY_MAX};
 
 /// Admission refused because the battery sits below the caller's floor.
-/// The wait is carried both in the message and as a `Retry-After` header.
+/// The wait is carried as a `Retry-After` header.
 pub fn quota_err(retry_after: u64, scope: &str) -> ApiError {
     let secs = retry_after.max(1);
-    ApiError::battery_empty(format!("battery below {scope} floor; retry after {secs}s"))
-        .with_retry_after(secs)
+    ApiError::battery_empty(format!("battery below {scope} floor")).with_retry_after(secs)
 }
 
 /// Read the battery (lazy-regenerating it) and refuse below the caller's
