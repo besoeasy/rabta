@@ -11,10 +11,16 @@ export default {
     const evicting = computed(() => budget.value > 0 && used.value > budget.value);
     const candidates = computed(() => data.value.eviction?.candidates ?? {});
     const event = computed(() => candidates.value.largest_event ?? null);
-    const ttlHours = computed(() => Number(event.value?.ttl_hours ?? 0));
-    const remainingHours = computed(() => (event.value?.expires_at
-      ? Math.max(0, Math.floor((event.value.expires_at - Date.now() / 1000) / 3600))
+    // Original TTL is only a display denominator now; the server ranks (and
+    // reports) remaining lifetime, so derive the original from the timestamps.
+    const ttlHours = computed(() => (event.value?.created_at != null && event.value?.expires_at != null
+      ? Math.max(0, Math.floor((event.value.expires_at - event.value.created_at) / 3600))
       : 0));
+    const remainingHours = computed(() => (event.value?.remaining_hours != null
+      ? Number(event.value.remaining_hours)
+      : (event.value?.expires_at
+        ? Math.max(0, Math.floor((event.value.expires_at - Date.now() / 1000) / 3600))
+        : 0)));
     const ttlText = computed(() => (ttlHours.value > 0 ? fmtHours(ttlHours.value) : '—'));
     const remainingText = computed(() => (event.value?.expires_at ? fmtHours(remainingHours.value) : '—'));
     const ttlBar = computed(() => `${ttlHours.value > 0 ? clamp(remainingHours.value / ttlHours.value * 100) : 0}%`);
@@ -70,7 +76,7 @@ export default {
           <div class="ev-meter">
             <div class="ev-top"><span class="k">eviction weight</span></div>
             <b class="ev-value"><template v-if="weightText != null">{{ weightText }} <small>B&middot;h</small></template><template v-else>&mdash;</template></b>
-            <div class="ev-formula" aria-hidden="true"><span class="ev-chip">{{ reclaimText }}</span><span class="ev-op">&times;</span><span class="ev-chip">{{ ttlText }}</span></div>
+            <div class="ev-formula" aria-hidden="true"><span class="ev-chip">{{ reclaimText }}</span><span class="ev-op">&times;</span><span class="ev-chip">{{ remainingText }}</span></div>
             <div class="ev-sub"><span>highest weight</span><span>removed first</span></div>
           </div>
           <div class="ev-meter">

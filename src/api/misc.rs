@@ -8,7 +8,7 @@ use serde_json::json;
 use super::AppState;
 use super::dto;
 use super::routes;
-use crate::db::{MAX_TTL_SECONDS, MIN_TTL_SECONDS};
+use crate::db::MIN_TTL_SECONDS;
 use crate::store::reaper;
 use crate::sync::battery::{
     BLOB_COST, EVENT_COST, PUSH_MULTIPLIER, READONLY_FLOOR, SYNC_BATTERY_MAX, SYNC_FLOOR, Tier,
@@ -414,7 +414,6 @@ pub async fn node(State(n): State<AppState>) -> Json<dto::NodeIdentity> {
         },
         limits: dto::StatsLimits {
             min_ttl_s: MIN_TTL_SECONDS,
-            max_ttl_s: MAX_TTL_SECONDS,
             battery: dto::StatsBatteryLimits {
                 event_cost: EVENT_COST,
                 blob_cost: BLOB_COST,
@@ -478,7 +477,7 @@ pub async fn node(State(n): State<AppState>) -> Json<dto::NodeIdentity> {
                         reclaimable_bytes: event.reclaimable_bytes,
                         created_at: event.created_at,
                         expires_at: event.expires_at,
-                        ttl_hours: event.ttl_hours,
+                        remaining_hours: event.remaining_hours,
                         weight: event.weight,
                     }
                 }),
@@ -670,7 +669,8 @@ mod tests {
         );
         assert!(body["peers"]["battery"].is_null());
         assert_eq!(body["limits"]["min_ttl_s"], 60);
-        assert_eq!(body["limits"]["max_ttl_s"], 400 * 86400);
+        // No maximum TTL is advertised: lifetime is the publisher's choice.
+        assert!(body["limits"].get("max_ttl_s").is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -155,12 +155,10 @@ pub struct NodeIdentity {
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct StatsLimits {
-    /// Minimum event TTL in seconds.
+    /// Minimum event TTL in seconds. There is no maximum TTL: how long an
+    /// event lives is the publisher's choice, not the relay's.
     #[schema(minimum = 0)]
     pub min_ttl_s: i64,
-    /// Maximum event TTL in seconds.
-    #[schema(minimum = 0)]
-    pub max_ttl_s: i64,
     pub battery: StatsBatteryLimits,
 }
 
@@ -285,10 +283,10 @@ pub struct StatsLargestEvent {
     pub created_at: Timestamp,
     /// Event expiry time.
     pub expires_at: Timestamp,
-    /// Original TTL in whole hours (minimum 1).
+    /// Remaining lifetime in whole hours at snapshot time (minimum 1).
     #[schema(minimum = 1)]
-    pub ttl_hours: i64,
-    /// Pressure-eviction ranking key: reclaimable_bytes * ttl_hours.
+    pub remaining_hours: i64,
+    /// Pressure-eviction ranking key: reclaimable_bytes * remaining_hours.
     #[schema(minimum = 0)]
     pub weight: i64,
 }
@@ -362,7 +360,9 @@ pub struct EventEnvelope {
     pub collection: String,
     /// Unix seconds. Must not be in the server's future.
     pub created_at: Timestamp,
-    /// Unix seconds. Must be in the future and at most 400 days after `created_at`.
+    /// Unix seconds. Must be in the future, more than 60 seconds after
+    /// `created_at`, and no later than 9999-12-31T23:59:59Z. There is no
+    /// maximum TTL: lifetime is the publisher's choice.
     pub expires_at: Timestamp,
     pub owner: OwnerKey,
     #[schema(max_items = 10)]

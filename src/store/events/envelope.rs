@@ -3,7 +3,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::canon::digest_value;
-use crate::db::{MAX_BLOB_REFS, MAX_ENVELOPE, MAX_TTL_SECONDS, MIN_TTL_SECONDS};
+use crate::db::{MAX_BLOB_REFS, MAX_ENVELOPE, MAX_EXPIRY_SECONDS, MIN_TTL_SECONDS};
 use crate::error::{ApiError, ApiResult};
 use crate::types::{BlobHash, EventId, OwnerKey, Timestamp};
 
@@ -169,19 +169,22 @@ pub fn parse_and_verify(body: &[u8], now: i64) -> ApiResult<ParsedEvent> {
             "expires_at is not in the future (dead on arrival)",
         ));
     }
-    let Some(ttl) = expires_at.get().checked_sub(created_at.get()) else {
-        return Err(ApiError::ttl_range("ttl is out of range"));
-    };
+    // No maximum lifetime: the relay does not judge how long clients keep
+    // data. The only ceiling is the representable timestamp range, so expiry
+    // arithmetic stays in bounds. `created_at` may be any past date; what
+    // matters is that the deadline itself is still ahead of us.
+    if expires_at.get() > MAX_EXPIRY_SECONDS {
+        return Err(ApiError::ttl_range(
+            "expires_at beyond the supported timestamp range (9999-12-31)",
+        ));
+    }
+    // Saturating: a backdated `created_at` can make the original TTL exceed
+    // `i64` range even though both timestamps are individually valid; that
+    // is far above the minimum, never a rejection reason.
+    let ttl = expires_at.get().saturating_sub(created_at.get());
     if ttl <= MIN_TTL_SECONDS {
         return Err(ApiError::ttl_range(format!(
-            "ttl must be > {MIN_TTL_SECONDS}s and <= {}d",
-            MAX_TTL_SECONDS / 86400
-        )));
-    }
-    if ttl > MAX_TTL_SECONDS {
-        return Err(ApiError::ttl_range(format!(
-            "ttl exceeds max_age ({}d)",
-            MAX_TTL_SECONDS / 86400
+            "ttl must be > {MIN_TTL_SECONDS}s"
         )));
     }
 

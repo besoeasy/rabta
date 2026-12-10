@@ -47,7 +47,7 @@ Every handled failure returns `{"error": "…", "code": "…"}`.
 | --- | --- | --- |
 | `collection` | string | `^[a-z0-9/_-]{1,32}$` |
 | `created_at` | int | Unix seconds, not in the server's future. |
-| `expires_at` | int | Unix seconds, in the future, ≤ 400 days after `created_at`. |
+| `expires_at` | int | Unix seconds, in the future and more than 60 seconds after `created_at`; no later than 9999-12-31T23:59:59Z. There is no maximum TTL — how long data lives is the publisher's choice, not the relay's. `created_at` may be any past date. |
 | `owner` | string | `ed25519:` + 64 hex. |
 | `labels` | string[] | ≤ 10, each `^[A-Za-z0-9:_\.\-\+\/]{1,128}$`; order preserved. |
 | `blobs` | string[] | ≤ 8 unique 64-hex hashes; `[]` for none; order preserved. |
@@ -155,7 +155,7 @@ Anything else is `400 blob_not_encrypted`. `201` with `Location` for new bytes, 
 | `free_bytes` | Free space on the data volume. |
 | `policy_event_bytes` / `policy_blob_bytes` | Bytes protected by `POLICY`. |
 
-`eviction.candidates.largest_event` is the next pressure victim; `reclaimable_bytes` excludes shared blobs, and `weight` is `reclaimable_bytes * ttl_hours`.
+`eviction.candidates.largest_event` is the next pressure victim; `reclaimable_bytes` excludes shared blobs, and `weight` is `reclaimable_bytes * remaining_hours`, where `remaining_hours` is the time until expiry at snapshot time. `limits` reports `min_ttl_s` only — there is no maximum TTL.
 
 ## Storage and retention
 
@@ -163,7 +163,7 @@ Anything else is `400 blob_not_encrypted`. `201` with `Location` for new bytes, 
 - Charged bytes: live envelopes plus blobs claimed by a live event.
 - An unclaimed blob expires 6 hours after upload. A claimed blob expires with the latest live event that references it. Reads and re-uploads never extend a deadline.
 - Unclaimed blobs are capped at 10% of the budget and 100 blobs; the coldest (least recently read) go first.
-- Under pressure, events go first, highest `reclaimable_bytes * ttl_hours` first, where `reclaimable_bytes` is the envelope plus blobs only that event claims. Then claimed blobs.
+- Under pressure, events go first, highest `reclaimable_bytes * remaining_hours` first, where `reclaimable_bytes` is the envelope plus blobs only that event claims and `remaining_hours` is the time left until `expires_at`. Ranking looks forward from now, not back at the original TTL, so near-expiry events are protected and fresh long-lived events go first. Then claimed blobs.
 - `POLICY`-matching events and their blobs are exempt from pressure eviction but still expire at `expires_at`.
 
 ## Battery
@@ -190,7 +190,7 @@ Writes cost battery. `STORAGE` bounds capacity and TTL bounds time; evicted data
 | Limit | Value |
 | --- | --- |
 | Event envelope | 100,000 bytes |
-| Event TTL | > 60 seconds and ≤ 400 days |
+| Event TTL | > 60 seconds; no maximum lifetime (`expires_at` ≤ 9999-12-31T23:59:59Z) |
 | Labels per event | 10 |
 | Event list page | 1–100 (default 20) |
 | Single blob | 0.1% of effective `STORAGE` |
@@ -227,7 +227,7 @@ Set variables in the environment or in `/data/config.env` as `KEY=VALUE` lines; 
 
 Fields are optional: `owner`, `collection`, `labels` include, and `not_owner`, `not_collection`, `not_labels` exclude. An omitted or empty field is a no-op; in a positive field `*` matches anything, while in a negated field `*` is refused (it would exclude every record). Within a rule, fields are AND'ed (a negated field excludes anything matching any of its values) and values OR'ed; rules are OR'ed. `*` matches any characters; matching is case-sensitive.
 
-Numeric bounds are also optional and AND with everything else: `min_size` / `max_size` compare envelope bytes, `older_than_days` / `newer_than_days` compare age from `created_at` (evaluated when the query runs), and `min_ttl_days` / `max_ttl_days` compare the original TTL (`expires_at - created_at`). Values are positive integers, bounded by the protocol limits (100,000 bytes, 400 days), and an inverted pair (`min > max`, or `newer_than_days > older_than_days`) refuses boot.
+Numeric bounds are also optional and AND with everything else: `min_size` / `max_size` compare envelope bytes, `older_than_days` / `newer_than_days` compare age from `created_at` (evaluated when the query runs), and `min_ttl_days` / `max_ttl_days` compare the original TTL (`expires_at - created_at`). Values are positive integers, bounded so the arithmetic stays representable (100,000 bytes; day bounds up to the 9999-12-31 timestamp range), and an inverted pair (`min > max`, or `newer_than_days > older_than_days`) refuses boot. These bounds are operator policy for exemption matching, not a limit on event lifetime — events have no maximum TTL.
 
 ## Sign and publish
 
@@ -303,6 +303,8 @@ print(blob)  # {"hash": "...", "url": "/api/v1/blobs/..."}
 ## Peer sync
 
 `POST /sync/v1` is internal node-to-node replication between Rabta nodes, authenticated with Ed25519 node signatures. It lives outside `/api/v1` and is absent from the public OpenAPI document; clients and agents should use events and blobs. It is not a general-purpose sync, backup, or tunnel API.
+
+Upgrade note: older nodes rejected events whose `expires_at - created_at` exceeded 400 days, including on sync ingest. Upgrade every node before publishing events with a lifetime over 400 days, or peers running old software will drop them.
 
 ---
 

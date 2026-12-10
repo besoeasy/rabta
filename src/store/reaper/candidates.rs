@@ -3,9 +3,16 @@
 use rusqlite::Connection;
 
 use crate::config::Config;
+use crate::db::MAX_EXPIRY_SECONDS;
 use crate::types::{EventId, Timestamp};
 
 use super::now;
+
+/// Cap on the remaining lifetime used in ranking arithmetic. Internal
+/// mechanics only: it keeps `footprint * remaining_hours` inside `i64` even
+/// for corrupt legacy rows, and never causes an ingest rejection. Valid
+/// events (expiry at most 9999-12-31) stay far below it.
+pub(super) const MAX_REMAINING_HOURS: i64 = 100_000_000;
 
 /// One pressure-eviction candidate: a live event plus the blobs only it keeps
 /// alive. `footprint` is what deleting this event actually frees from the
@@ -27,16 +34,20 @@ impl EventVictim {
         self.envelope_size.saturating_add(self.blob_bytes)
     }
 
-    /// Original TTL in whole hours (minimum 1). Used by eviction weighting so
-    /// long-retained, large events carry the most storage-time burden.
-    pub fn ttl_hours(&self) -> i64 {
-        ((self.expires_at.get() - self.created_at.get()) / 3600).max(1)
+    /// Remaining lifetime in whole hours (minimum 1, capped for ranking
+    /// arithmetic). Measured forward from `now`, not from `created_at`: time
+    /// already held is sunk cost, what matters is how much longer the bytes
+    /// will occupy the store. Near-expiry events are therefore protected,
+    /// and fresh long-lived events go first.
+    pub fn remaining_hours(&self, now: i64) -> i64 {
+        let capped_expiry = self.expires_at.get().min(MAX_EXPIRY_SECONDS);
+        (capped_expiry.saturating_sub(now) / 3600).clamp(1, MAX_REMAINING_HOURS)
     }
 
-    /// Storage-time burden: reclaimable bytes * TTL hours. Higher means evict
-    /// first under pressure.
-    pub fn eviction_weight(&self) -> i64 {
-        self.footprint().saturating_mul(self.ttl_hours())
+    /// Storage-time burden: reclaimable bytes * remaining hours. Higher
+    /// means evict first under pressure.
+    pub fn eviction_weight(&self, now: i64) -> i64 {
+        self.footprint().saturating_mul(self.remaining_hours(now))
     }
 }
 
@@ -59,12 +70,15 @@ pub(super) const SOLE_CLAIMED_BLOB_BYTES: &str = "COALESCE((
 
 /// Live events ranked as pressure victims, highest storage-time burden first.
 ///
-/// Burden is `reclaimable_bytes * ttl_hours`, where `reclaimable_bytes` is the
-/// event envelope plus every live blob that **only** this event claims and
-/// `ttl_hours` is `(expires_at - created_at) / 3600` (min 1). A blob shared
-/// with another live event frees no charged bytes when one claimant goes, so
-/// it is not counted. Events matching a `POLICY` rule are excluded entirely;
-/// TTL still expires them.
+/// Burden is `reclaimable_bytes * remaining_hours`, where
+/// `reclaimable_bytes` is the event envelope plus every live blob that
+/// **only** this event claims and `remaining_hours` is
+/// `(expires_at - now) / 3600` (min 1, capped for ranking arithmetic).
+/// Remaining lifetime, not the original TTL: storage-time already paid is
+/// sunk, the forward burden is what pressure eviction should price. A blob
+/// shared with another live event frees no charged bytes when one claimant
+/// goes, so it is not counted. Events matching a `POLICY` rule are excluded
+/// entirely; TTL still expires them.
 ///
 /// Ties fall back to larger reclaimable footprint, sooner expiry, older
 /// created_at, then lower id, so eviction is deterministic.
@@ -111,8 +125,8 @@ pub fn event_victims(c: &Connection, cfg: &Config) -> rusqlite::Result<Vec<Event
     }
 
     victims.sort_by(|a, b| {
-        b.eviction_weight()
-            .cmp(&a.eviction_weight())
+        b.eviction_weight(now)
+            .cmp(&a.eviction_weight(now))
             .then(b.footprint().cmp(&a.footprint()))
             .then(a.expires_at.cmp(&b.expires_at))
             .then(a.created_at.cmp(&b.created_at))
@@ -130,13 +144,18 @@ pub(super) fn next_event_victim(
     cfg: &Config,
 ) -> rusqlite::Result<Option<EventVictim>> {
     let now = now();
+    // `now` and the ceilings are formatted as integer literals (never user
+    // input) so the policy `?` holes keep their existing binding order.
+    let remaining = format!(
+        "MIN(MAX((MIN(e.expires_at, {MAX_EXPIRY_SECONDS}) - {now}) / 3600, 1), {MAX_REMAINING_HOURS})"
+    );
     let sql = format!(
         "WITH victims AS (
              SELECT e.id, e.size AS envelope_size, e.created_at, e.expires_at,
                     {sole} AS blob_bytes,
                     (e.size + {sole}) AS footprint,
-                    MAX((e.expires_at - e.created_at) / 3600, 1) AS ttl_hours,
-                    ((e.size + {sole}) * MAX((e.expires_at - e.created_at) / 3600, 1)) AS weight
+                    {remaining} AS remaining_hours,
+                    ((e.size + {sole}) * {remaining}) AS weight
                FROM events e{where_clause}
          )
          SELECT id, envelope_size, blob_bytes, created_at, expires_at

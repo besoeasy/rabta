@@ -10,10 +10,9 @@ use crate::types::{EventId, Timestamp};
 
 use super::super::eviction::event_evict_to;
 use super::super::{
-    LargestEventCandidate, blob_pressure_check, event_pressure_check, event_victims, evict_pass,
-    eviction_summary,
+    blob_pressure_check, event_pressure_check, event_victims, evict_pass, eviction_summary,
 };
-use super::{insert_blob_ref, insert_event, seed_events, temp_dir, test_cfg};
+use super::{insert_blob_ref, insert_event, insert_event_created, seed_events, temp_dir, test_cfg};
 
 /// Passive maintenance must do nothing at exactly the event watermark,
 /// while a demand write must free room for itself.
@@ -244,21 +243,26 @@ async fn shared_blobs_are_not_counted_in_any_event_footprint() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Pressure eviction ranks by storage-time burden: reclaimable bytes * TTL hours.
-/// A smaller event held for much longer is evicted before a bigger short-lived one.
+/// Pressure eviction ranks by forward storage-time burden: reclaimable
+/// bytes * remaining hours. A fresh long-lived event goes before a bigger
+/// one that is about to expire, even when the near-expiry event's original
+/// TTL was far longer (time already held is sunk cost).
 #[tokio::test]
-async fn event_victims_rank_by_ttl_weight() {
-    let dir = temp_dir("reaper-ttl-weight");
+async fn event_victims_rank_by_remaining_weight() {
+    let dir = temp_dir("reaper-remaining-weight");
     let db = Db::open(&dir);
     let cfg = test_cfg(&dir);
+    let now = crate::store::reaper::now();
 
-    db.write(|c| -> rusqlite::Result<()> {
-        // Event 1: 10B envelope, 30-day TTL => weight 10 * 720 = 7200.
-        insert_event(c, 1, [0u8; 32], 10, 1 + 30 * 24 * 3600);
-        // Event 2: 100B envelope, 1-hour TTL => weight 100 * 1 = 100.
-        insert_event(c, 2, [0u8; 32], 100, 1 + 3600);
-        // Event 3: 50B envelope, 2-hour TTL => weight 50 * 2 = 100.
-        insert_event(c, 3, [0u8; 32], 50, 1 + 2 * 3600);
+    db.write(move |c| -> rusqlite::Result<()> {
+        // Event 1: 10B, fresh, 30 days remaining => weight 10 * 720 = 7200.
+        insert_event_created(c, 1, [0u8; 32], 10, now, now + 30 * 24 * 3600);
+        // Event 2: 100B, created 10 years ago (original TTL ~10 years) but
+        // only 1 hour remaining => weight 100 * 1 = 100. The old
+        // original-TTL ranking would have evicted this first.
+        insert_event_created(c, 2, [0u8; 32], 100, now - 10 * 365 * 24 * 3600, now + 3600);
+        // Event 3: 50B, fresh, 2 hours remaining => weight 50 * 2 = 100.
+        insert_event_created(c, 3, [0u8; 32], 50, now, now + 2 * 3600);
         crate::db::bump_counters(c, 160, 0, 0)
     })
     .await
@@ -276,12 +280,12 @@ async fn event_victims_rank_by_ttl_weight() {
             EventId::new([2u8; 32]),
             EventId::new([3u8; 32])
         ],
-        "expected weight order: 7200, then tie weight 100 by larger footprint first"
+        "expected remaining-weight order: fresh long-lived first, near-expiry protected"
     );
-    assert_eq!(victims[0].eviction_weight(), 7200);
-    assert_eq!(victims[1].eviction_weight(), 100);
+    assert_eq!(victims[0].eviction_weight(now), 7200);
+    assert_eq!(victims[1].eviction_weight(now), 100);
     assert_eq!(victims[1].footprint(), 100);
-    assert_eq!(victims[2].eviction_weight(), 100);
+    assert_eq!(victims[2].eviction_weight(now), 100);
     assert_eq!(victims[2].footprint(), 50);
 
     drop(db);
@@ -321,19 +325,26 @@ async fn eviction_summary_reports_candidates_and_reclaimable_bytes() {
     assert_eq!(summary.blob_bytes, 100);
     assert_eq!(summary.reclaimable_bytes(), 130);
     assert_eq!(summary.largest_footprint, 110);
+    let largest = summary.largest_event.expect("largest candidate missing");
+    assert_eq!(largest.id, EventId::new([1u8; 32]));
+    assert_eq!(largest.collection, "c");
+    assert_eq!(largest.envelope_bytes, 10);
+    assert_eq!(largest.blob_bytes, 100);
+    assert_eq!(largest.reclaimable_bytes, 110);
+    assert_eq!(largest.created_at, Timestamp::new(1));
+    assert_eq!(largest.expires_at, Timestamp::new(9_999_999_999));
+    // Remaining hours are a snapshot against the wall clock, so allow the
+    // hour boundary to tick between this read and the summary query; the
+    // reported weight must still be exactly reclaimable * remaining.
+    let expected_remaining = ((9_999_999_999 - crate::store::reaper::now()) / 3600).max(1);
+    assert!(
+        (largest.remaining_hours - expected_remaining).abs() <= 1,
+        "remaining_hours {} vs expected ~{expected_remaining}",
+        largest.remaining_hours
+    );
     assert_eq!(
-        summary.largest_event,
-        Some(LargestEventCandidate {
-            id: EventId::new([1u8; 32]),
-            collection: "c".into(),
-            envelope_bytes: 10,
-            blob_bytes: 100,
-            reclaimable_bytes: 110,
-            created_at: Timestamp::new(1),
-            expires_at: Timestamp::new(9_999_999_999),
-            ttl_hours: 2_777_777,
-            weight: 305_555_470,
-        })
+        largest.weight,
+        largest.reclaimable_bytes * largest.remaining_hours
     );
 
     drop(db);

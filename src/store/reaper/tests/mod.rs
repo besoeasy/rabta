@@ -38,10 +38,21 @@ pub(super) fn seed_events(c: &Connection, count: u8, size: i64) {
 }
 
 pub(super) fn insert_event(c: &Connection, id: u8, owner: [u8; 32], size: i64, expires_at: i64) {
+    insert_event_created(c, id, owner, size, 1, expires_at);
+}
+
+pub(super) fn insert_event_created(
+    c: &Connection,
+    id: u8,
+    owner: [u8; 32],
+    size: i64,
+    created_at: i64,
+    expires_at: i64,
+) {
     c.execute(
         "INSERT INTO events(id, owner, collection, created_at, expires_at, data, size)
-         VALUES (?1, ?2, 'c', 1, ?3, x'', ?4)",
-        rusqlite::params![[id; 32], &owner[..], expires_at, size],
+         VALUES (?1, ?2, 'c', ?3, ?4, x'', ?5)",
+        rusqlite::params![[id; 32], &owner[..], created_at, expires_at, size],
     )
     .unwrap();
 }

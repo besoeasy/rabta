@@ -39,7 +39,7 @@ Rabta is built from two primitives, and everything else is policy around them.
 
 **The node is a relay, not an app.** It does not know what a "chat message" or "agent memory" is. Your client defines meaning, signs writes, encrypts payloads, verifies what it reads, and retries when a node is unreachable. Nodes replicate events and blobs to each other over signed peer sync, but your app still chooses which node to talk to.
 
-**Storage is bounded and temporary.** Every event carries `expires_at`, and storage pressure evicts the least valuable data first. Rabta is a shared rendezvous point and cache, not a system of record or a backup: keep durable copies elsewhere.
+**Storage is bounded and temporary.** Every event carries `expires_at`, and storage pressure evicts the least valuable data first. There is no maximum TTL — how long data lives is the publisher's choice, and under pressure the events with the most remaining lifetime (`reclaimable_bytes × remaining_hours`) go first, so near-expiry data is protected. Rabta is a shared rendezvous point and cache, not a system of record or a backup: keep durable copies elsewhere.
 
 A typical round trip:
 
@@ -78,7 +78,7 @@ Publish your first event with the signing example in the [API reference](api.md#
 
 - **Signed, immutable events** — Ed25519 authors, SHA-256 ids, canonical JSON, collection and label filters, cursor pagination, ETags.
 - **Client-encrypted blobs** — content-addressed, range requests, attached to events. The relay never sees keys.
-- **TTL and retention** — events expire, storage is bounded, and pressure eviction removes the least valuable data first.
+- **TTL and retention** — no maximum TTL (lifetime is the publisher's choice); events expire, storage is bounded, and pressure eviction removes the data with the most remaining storage-time burden first.
 - **Peer sync** — up to 4 nodes replicate to each other with signed node-to-node requests.
 - **Battery** — writes cost a regenerating budget, a built-in rate limit instead of an account system.
 - **Dashboard and OpenAPI** — a live status page plus `/api/v1/openapi.json` for agents and generators.

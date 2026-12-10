@@ -5,8 +5,9 @@ use rusqlite::{Connection, OptionalExtension};
 use crate::config::Config;
 use crate::types::{EventId, Timestamp};
 
-use super::candidates::SOLE_CLAIMED_BLOB_BYTES;
+use super::candidates::{MAX_REMAINING_HOURS, SOLE_CLAIMED_BLOB_BYTES};
 use super::now;
+use crate::db::MAX_EXPIRY_SECONDS;
 
 /// Snapshot of what pressure eviction could reclaim right now, without
 /// building the full victim list. Used by `/api/v1/node` and operator diagnostics.
@@ -33,7 +34,8 @@ pub struct LargestEventCandidate {
     pub reclaimable_bytes: i64,
     pub created_at: Timestamp,
     pub expires_at: Timestamp,
-    pub ttl_hours: i64,
+    /// Remaining lifetime in whole hours at snapshot time (minimum 1).
+    pub remaining_hours: i64,
     pub weight: i64,
 }
 
@@ -99,17 +101,22 @@ fn largest_event_candidate(
     cfg: &Config,
 ) -> rusqlite::Result<Option<LargestEventCandidate>> {
     let now = now();
+    // Integer literals only (never user input), so policy `?` holes keep
+    // their existing binding order. Mirrors `next_event_victim`.
+    let remaining = format!(
+        "MIN(MAX((MIN(e.expires_at, {MAX_EXPIRY_SECONDS}) - {now}) / 3600, 1), {MAX_REMAINING_HOURS})"
+    );
     let sql = format!(
         "WITH victims AS (
              SELECT e.id, e.collection, e.size AS envelope_bytes, e.created_at, e.expires_at,
                     {sole} AS blob_bytes,
                     (e.size + {sole}) AS reclaimable_bytes,
-                    MAX((e.expires_at - e.created_at) / 3600, 1) AS ttl_hours,
-                    ((e.size + {sole}) * MAX((e.expires_at - e.created_at) / 3600, 1)) AS weight
+                    {remaining} AS remaining_hours,
+                    ((e.size + {sole}) * {remaining}) AS weight
                FROM events e{where_clause}
          )
          SELECT id, collection, envelope_bytes, blob_bytes, reclaimable_bytes,
-                created_at, expires_at, ttl_hours, weight
+                created_at, expires_at, remaining_hours, weight
            FROM victims
           ORDER BY weight DESC, reclaimable_bytes DESC, expires_at ASC, created_at ASC, id ASC
           LIMIT 1",
@@ -134,7 +141,7 @@ fn largest_event_candidate(
             reclaimable_bytes: r.get(4)?,
             created_at: r.get(5)?,
             expires_at: r.get(6)?,
-            ttl_hours: r.get(7)?,
+            remaining_hours: r.get(7)?,
             weight: r.get(8)?,
         })
     })

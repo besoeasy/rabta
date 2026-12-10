@@ -52,13 +52,14 @@ pub(super) fn event_evict_to(
         let Some(victim) = next_event_victim(c, cfg)? else {
             break;
         };
+        let victim_now = now();
         tracing::debug!(
             id = %victim.id,
             envelope = victim.envelope_size,
             blobs = victim.blob_bytes,
             footprint = victim.footprint(),
-            ttl_hours = victim.ttl_hours(),
-            weight = victim.eviction_weight(),
+            remaining_hours = victim.remaining_hours(victim_now),
+            weight = victim.eviction_weight(victim_now),
             used,
             target,
             "evicting next event victim"

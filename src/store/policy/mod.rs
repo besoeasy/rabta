@@ -31,8 +31,11 @@ const MAX_PATTERN_BYTES: usize = 256;
 const SECONDS_PER_DAY: i64 = 86400;
 /// Maximum value of a size bound: no envelope can exceed this.
 const MAX_SIZE_BOUND: i64 = crate::db::MAX_ENVELOPE as i64;
-/// Maximum value of a day bound: no event lives longer than this.
-const MAX_DAY_BOUND: i64 = crate::db::MAX_TTL_SECONDS / SECONDS_PER_DAY;
+/// Maximum value of a day bound. Operator config, not protocol: there is no
+/// maximum event lifetime to derive it from, so it is capped at the
+/// representable timestamp range instead (an inverted or absurd bound that
+/// could overflow the SQL arithmetic refuses boot).
+const MAX_DAY_BOUND: i64 = crate::db::MAX_EXPIRY_SECONDS / SECONDS_PER_DAY;
 
 /// One rule: every field present must match. A positive field's list matches
 /// when at least one pattern matches; a negated field's list matches when none
