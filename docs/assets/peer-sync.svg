@@ -63,7 +63,7 @@
     <circle cx="448" cy="274" r="18" fill="#d4ff7a" fill-opacity=".12" stroke="#d4ff7a" stroke-opacity=".4"/>
     <text x="448" y="281" font-size="19" text-anchor="middle" fill="#d4ff7a">→</text>
     <text x="484" y="266" font-size="20" font-weight="600" fill="#f5f5f7">Signed request</text>
-    <text x="484" y="292" font-size="14" fill="#9a9aa3" font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace">POST /sync/v1 · node key · ts ±60s · nonce · sha256(body)</text>
+    <text x="484" y="292" font-size="14" fill="#9a9aa3" font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace">POST /sync/v1 · node key · header ts ±60s · nonce · sha256(body)</text>
     <text x="1160" y="266" font-size="13" text-anchor="end" fill="#6f6f7a" font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace">A → B</text>
 
     <!-- reconcile -->
