@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 780" width="1600" height="780" role="img" aria-labelledby="psTitle psDesc">
+  <title id="psTitle">Peer sync</title>
+  <desc id="psDesc">Two Rabta nodes exchange a signed sync request and response: they reconcile range summaries, push and pull only differing events, deduplicate, queue missing blobs, and back off on failure.</desc>
+  <defs>
+    <radialGradient id="psGlowA" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#4ade80" stop-opacity=".10"/>
+      <stop offset="100%" stop-color="#4ade80" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="psGlowB" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#a78bfa" stop-opacity=".13"/>
+      <stop offset="100%" stop-color="#a78bfa" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="psDots" width="26" height="26" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r="1" fill="#ffffff" fill-opacity=".10"/>
+    </pattern>
+  </defs>
+
+  <rect width="1600" height="780" fill="#08080c"/>
+  <ellipse cx="260" cy="160" rx="520" ry="300" fill="url(#psGlowA)"/>
+  <ellipse cx="1340" cy="620" rx="520" ry="300" fill="url(#psGlowB)"/>
+  <rect width="1600" height="780" fill="url(#psDots)"/>
+
+  <g font-family="Inter, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif">
+    <text x="80" y="84" font-size="18" letter-spacing="6" font-weight="600" fill="#4ade80" font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace">PEER SYNC</text>
+    <text x="80" y="138" font-size="44" font-weight="600" letter-spacing="-1" fill="#f5f5f7">Two nodes, one signed exchange</text>
+    <text x="80" y="182" font-size="24" fill="#9a9aa3">Each pass reconciles ranges, then moves only the difference.</text>
+  </g>
+
+  <!-- node A -->
+  <g font-family="Inter, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif">
+    <rect x="80" y="230" width="300" height="320" rx="18" fill="#ffffff" fill-opacity=".035" stroke="#ffffff" stroke-opacity=".10"/>
+    <text x="108" y="274" font-size="26" font-weight="600" fill="#f5f5f7">Node A</text>
+    <text x="108" y="298" font-size="14" fill="#8b8b95" font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace">initiator</text>
+    <g font-size="17" fill="#b9b9c2">
+      <circle cx="116" cy="333" r="3" fill="#d4ff7a"/><text x="132" y="339">signs with its node key</text>
+      <circle cx="116" cy="369" r="3" fill="#d4ff7a"/><text x="132" y="375">root + adaptive ranges</text>
+      <circle cx="116" cy="405" r="3" fill="#d4ff7a"/><text x="132" y="411">pushes recent + pending</text>
+      <circle cx="116" cy="441" r="3" fill="#d4ff7a"/><text x="132" y="447">ingests and verifies</text>
+      <circle cx="116" cy="477" r="3" fill="#d4ff7a"/><text x="132" y="483">queues missing blobs</text>
+    </g>
+    <text x="108" y="522" font-size="13" fill="#6f6f7a" font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace">one worker per peer</text>
+  </g>
+
+  <!-- node B -->
+  <g font-family="Inter, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif">
+    <rect x="1220" y="230" width="300" height="320" rx="18" fill="#ffffff" fill-opacity=".035" stroke="#ffffff" stroke-opacity=".10"/>
+    <text x="1248" y="274" font-size="26" font-weight="600" fill="#f5f5f7">Node B</text>
+    <text x="1248" y="298" font-size="14" fill="#8b8b95" font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace">responder</text>
+    <g font-size="17" fill="#b9b9c2">
+      <circle cx="1256" cy="333" r="3" fill="#a78bfa"/><text x="1272" y="339">verifies sig + nonce</text>
+      <circle cx="1256" cy="369" r="3" fill="#a78bfa"/><text x="1272" y="375">compares range digests</text>
+      <circle cx="1256" cy="405" r="3" fill="#a78bfa"/><text x="1272" y="411">serves at most 100 events</text>
+      <circle cx="1256" cy="441" r="3" fill="#a78bfa"/><text x="1272" y="447">reports its battery</text>
+      <circle cx="1256" cy="477" r="3" fill="#a78bfa"/><text x="1272" y="483">returns divergent ranges</text>
+    </g>
+    <text x="1248" y="522" font-size="13" fill="#6f6f7a" font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace">no writes before auth</text>
+  </g>
+
+  <!-- exchange cards -->
+  <g font-family="Inter, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif">
+    <!-- request -->
+    <rect x="410" y="230" width="780" height="88" rx="14" fill="#ffffff" fill-opacity=".04" stroke="#d4ff7a" stroke-opacity=".28"/>
+    <circle cx="448" cy="274" r="18" fill="#d4ff7a" fill-opacity=".12" stroke="#d4ff7a" stroke-opacity=".4"/>
+    <text x="448" y="281" font-size="19" text-anchor="middle" fill="#d4ff7a">→</text>
+    <text x="484" y="266" font-size="20" font-weight="600" fill="#f5f5f7">Signed request</text>
+    <text x="484" y="292" font-size="14" fill="#9a9aa3" font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace">POST /sync/v1 · node key · ts ±60s · nonce · sha256(body)</text>
+    <text x="1160" y="266" font-size="13" text-anchor="end" fill="#6f6f7a" font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace">A → B</text>
+
+    <!-- reconcile -->
+    <rect x="410" y="334" width="780" height="96" rx="14" fill="#ffffff" fill-opacity=".04" stroke="#a78bfa" stroke-opacity=".28"/>
+    <circle cx="448" cy="382" r="18" fill="#a78bfa" fill-opacity=".12" stroke="#a78bfa" stroke-opacity=".4"/>
+    <text x="448" y="389" font-size="17" text-anchor="middle" fill="#a78bfa">⇄</text>
+    <text x="484" y="372" font-size="20" font-weight="600" fill="#f5f5f7">Reconcile ranges</text>
+    <text x="484" y="398" font-size="14" fill="#9a9aa3" font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace">count + 8-byte XOR digest per window → divergent ranges, sub-ranges</text>
+    <text x="1160" y="372" font-size="13" text-anchor="end" fill="#6f6f7a" font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace">A ⇄ B</text>
+
+    <!-- response -->
+    <rect x="410" y="446" width="780" height="88" rx="14" fill="#ffffff" fill-opacity=".04" stroke="#4ade80" stroke-opacity=".28"/>
+    <circle cx="448" cy="490" r="18" fill="#4ade80" fill-opacity=".12" stroke="#4ade80" stroke-opacity=".4"/>
+    <text x="448" y="497" font-size="19" text-anchor="middle" fill="#4ade80">←</text>
+    <text x="484" y="482" font-size="20" font-weight="600" fill="#f5f5f7">Sync response</text>
+    <text x="484" y="508" font-size="14" fill="#9a9aa3" font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace">pull ≤ 100 events · known ids · missing blobs · peer battery</text>
+    <text x="1160" y="482" font-size="13" text-anchor="end" fill="#6f6f7a" font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace">B → A</text>
+  </g>
+
+  <!-- guardrails -->
+  <g font-family="Inter, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif">
+    <rect x="80" y="610" width="440" height="104" rx="14" fill="#ffffff" fill-opacity=".03" stroke="#ffffff" stroke-opacity=".09"/>
+    <text x="108" y="642" font-size="13" letter-spacing="2" font-weight="600" fill="#4ade80" font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace">INGEST</text>
+    <text x="108" y="672" font-size="19" font-weight="600" fill="#f5f5f7">Verify, dedup, store</text>
+    <text x="108" y="696" font-size="15" fill="#9a9aa3">signature → 64,000-id ring → SQLite → blob queue</text>
+
+    <rect x="560" y="610" width="440" height="104" rx="14" fill="#ffffff" fill-opacity=".03" stroke="#ffffff" stroke-opacity=".09"/>
+    <text x="588" y="642" font-size="13" letter-spacing="2" font-weight="600" fill="#d4ff7a" font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace">BLOBS</text>
+    <text x="588" y="672" font-size="19" font-weight="600" fill="#f5f5f7">Fetch the missing</text>
+    <text x="588" y="696" font-size="15" fill="#9a9aa3">range reads · 30s stall timeout · retry</text>
+
+    <rect x="1040" y="610" width="440" height="104" rx="14" fill="#ffffff" fill-opacity=".03" stroke="#ffffff" stroke-opacity=".09"/>
+    <text x="1068" y="642" font-size="13" letter-spacing="2" font-weight="600" fill="#f5a623" font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace">BACKOFF</text>
+    <text x="1068" y="672" font-size="19" font-weight="600" fill="#f5f5f7">Be polite when it fails</text>
+    <text x="1068" y="696" font-size="15" fill="#9a9aa3">5s doubling to 5 min · pause under 75% battery</text>
+  </g>
+
+  <text x="80" y="752" font-size="15" fill="#6f6f7a" font-family="Inter, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif">Peer sync replicates events and blobs between nodes. It is not client failover: the app still picks a reachable relay.</text>
+</svg>

@@ -50,6 +50,12 @@ A typical round trip:
 
 ![Round trip: encrypt and upload a blob, sign and publish an event, list and verify events, fetch and decrypt blobs; peer sync optionally replicates everything](docs/assets/round-trip.svg)
 
+### Peer sync
+
+Nodes replicate events and blobs to each other over signed `POST /sync/v1` requests: they reconcile range summaries first, then move only what differs. It is replication, not failover.
+
+![Peer sync between two nodes: a signed request with node key, timestamp, nonce and body hash; range reconciliation; a response with up to 100 events, known ids, missing blobs and battery; ingest dedup and blob retry/backoff](docs/assets/peer-sync.svg)
+
 ## Quick start
 
 ```bash
