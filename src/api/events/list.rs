@@ -273,9 +273,8 @@ impl Stream for Chunks {
 /// byte-for-byte, cursor, suffix. Streaming keeps peak memory at one copy of
 /// the page instead of a `Value` tree plus its re-serialization.
 fn list_body(rows: Vec<ListedRow>, next_cursor: Option<String>) -> Body {
-    let count = rows.len();
-    let mut parts = Vec::with_capacity(count + 2);
-    parts.push(Bytes::from(format!("{{\"count\":{count},\"events\":[")));
+    let mut parts = Vec::with_capacity(rows.len() + 2);
+    parts.push(Bytes::from_static(b"{\"events\":["));
     for (i, row) in rows.into_iter().enumerate() {
         if i > 0 {
             parts.push(Bytes::from_static(b","));

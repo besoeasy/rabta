@@ -359,26 +359,16 @@ pub struct EventEnvelope {
     pub sig: String,
 }
 
-/// Outcome of a publish.
-#[derive(Debug, Serialize, ToSchema)]
-#[serde(rename_all = "lowercase")]
-pub enum PublishStatus {
-    Stored,
-    Duplicate,
-}
-
-/// `POST /api/v1/events` response body.
+/// `POST /api/v1/events` response body. Stored vs duplicate is the
+/// 201/200 status code, not a body field.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct PublishResponse {
-    pub status: PublishStatus,
     pub id: EventId,
 }
 
 /// `GET /api/v1/events` page.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct EventList {
-    #[schema(minimum = 0)]
-    pub count: usize,
     pub events: Vec<EventEnvelope>,
     /// Opaque cursor for the next page, or null when the page was not full.
     pub next_cursor: Option<String>,
@@ -414,8 +404,6 @@ pub struct BlobUploadResponse {
     pub hash: BlobHash,
     #[schema(minimum = 0)]
     pub size: u64,
-    /// Versioned download path for this blob.
-    pub url: String,
     /// Unix seconds when the blob expires unless a live event extends it.
     pub expires_at: Timestamp,
 }

@@ -103,7 +103,7 @@ A complete signing example is in [Sign and publish](#sign-and-publish).
 
 ### Events
 
-`POST /api/v1/events` — one envelope, ≤ 100,000 bytes. `201` stored, `200` duplicate (idempotent). Costs 1 battery unit; duplicates are free.
+`POST /api/v1/events` — one envelope, ≤ 100,000 bytes. `201` stored, `200` duplicate (idempotent); the body is `{"id": "…"}`. Costs 1 battery unit; duplicates are free.
 
 `GET /api/v1/events` — list live, unexpired events.
 
@@ -119,10 +119,10 @@ A complete signing example is in [Sign and publish](#sign-and-publish).
 | `expires_since` / `expires_until` | Half-open `expires_at` bounds. |
 
 ```json
-{"count": 2, "events": [ … ], "next_cursor": null}
+{"events": [ … ], "next_cursor": null}
 ```
 
-`count` is the number of events in this page (not the total matching — use `GET /api/v1/events/count` for that). Ordered `created_at DESC, id DESC`. `next_cursor` is set only when the page is full, so an exact multiple of `limit` ends with a full page whose cursor leads to an empty final page with `next_cursor: null`. The response carries `ETag: "v<version>-<qhash>-<min_exp>-<chash>"`; send `If-None-Match` to get `304` when nothing changed.
+The page size is `events` length; for the total matching count use `GET /api/v1/events/count`. Ordered `created_at DESC, id DESC`. `next_cursor` is set only when the page is full, so an exact multiple of `limit` ends with a full page whose cursor leads to an empty final page with `next_cursor: null`. The response carries `ETag: "v<version>-<qhash>-<min_exp>-<chash>"`; send `If-None-Match` to get `304` when nothing changed.
 
 `GET /api/v1/events/count` — same filters, fresh count: `{"count": 42}`.
 
@@ -138,7 +138,7 @@ A complete signing example is in [Sign and publish](#sign-and-publish).
 "RABTA1" | version=1 | salt(16) | ciphertext(min 25) | tag(16)     min 64 bytes
 ```
 
-Anything else is `400 blob_not_encrypted`. `201` with `Location` for new bytes, `200` for a duplicate. Response: `{"hash", "size", "url", "expires_at"}`.
+Anything else is `400 blob_not_encrypted`. `201` with `Location` for new bytes, `200` for a duplicate. Response: `{"hash", "size", "expires_at"}`; download at `/api/v1/blobs/{hash}` (the `Location` header carries the same path).
 
 `GET /api/v1/blobs/{hash}` — `application/octet-stream`, `ETag`, `Cache-Control: public, max-age=3600`, `Accept-Ranges: bytes`, `X-Content-Type-Options: nosniff`, `Content-Length`. A single valid `Range: bytes=from-to` (`from` required, `to` optional and clamped to the end) → `206` with `Content-Range`; a malformed, unsatisfiable, suffix, or multi-range header is ignored and the full blob is served with `200`. `If-None-Match` → `304`.
 
@@ -303,7 +303,7 @@ container = seal(b"an image or video, encrypted before upload", secret)
 req = urllib.request.Request(f"{BASE}/api/v1/blobs", data=container,
                              method="PUT", headers={"content-type": "application/octet-stream"})
 blob = json.load(urllib.request.urlopen(req))
-print(blob)  # {"hash": "...", "url": "/api/v1/blobs/..."}
+print(blob)  # {"hash": "...", "size": ..., "expires_at": ...}
 ```
 
 ## Peer sync

@@ -188,7 +188,6 @@ pub async fn respond_stored(n: &AppState, staged: Staged) -> ApiResult<Response>
     let body = dto::BlobUploadResponse {
         hash,
         size,
-        url: routes::blob_url(&hash_hex),
         expires_at: crate::types::Timestamp::new(expires_at),
     };
     let mut resp = (status, Json(body)).into_response();

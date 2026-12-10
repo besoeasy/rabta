@@ -52,14 +52,7 @@ pub async fn publish_envelope(n: AppState, bytes: Vec<u8>) -> ApiResult<Response
     let ev = events::parse_and_verify(&bytes, now)?;
     let inserted = ingest::event(&n, ev.clone()).await?;
 
-    let body = dto::PublishResponse {
-        status: if inserted {
-            dto::PublishStatus::Stored
-        } else {
-            dto::PublishStatus::Duplicate
-        },
-        id: ev.id,
-    };
+    let body = dto::PublishResponse { id: ev.id };
     let status = if inserted {
         StatusCode::CREATED
     } else {

@@ -90,6 +90,15 @@ async fn publish_returns_json_content_type() {
             .and_then(|v| v.to_str().ok()),
         Some("application/json")
     );
+    // Stored vs duplicate is the status code; the body carries only id.
+    let body: serde_json::Value = serde_json::from_slice(
+        &axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(body["id"], hex::encode(digest));
+    assert!(body.get("status").is_none());
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -116,8 +125,7 @@ async fn query_returns_matching_window() {
             .unwrap(),
     )
     .unwrap();
-    assert_eq!(body["count"], 1);
-    assert!(body["events"].is_array());
+    assert_eq!(body["events"].as_array().unwrap().len(), 1);
     assert!(body.get("next_cursor").is_some());
 
     let _ = std::fs::remove_dir_all(&dir);
@@ -303,7 +311,7 @@ async fn query_supports_glob_and_time_ranges() {
     )
     .await
     .unwrap();
-    assert_eq!(body["count"], 2);
+    assert_eq!(body["events"].as_array().unwrap().len(), 2);
 
     // Glob and range compose: only the newer chat row is in the bucket.
     let body = list(
@@ -319,7 +327,7 @@ async fn query_supports_glob_and_time_ranges() {
     )
     .await
     .unwrap();
-    assert_eq!(body["count"], 1);
+    assert_eq!(body["events"].as_array().unwrap().len(), 1);
 
     let err = list(
         &n,
@@ -690,7 +698,8 @@ async fn test_get_events_query_param_filtering() {
             .unwrap(),
     )
     .unwrap();
-    assert_eq!(body["count"], 1);
+    assert_eq!(body["events"].as_array().unwrap().len(), 1);
+    assert!(body.get("count").is_none(), "page size is events.len()");
     assert_eq!(body["events"][0]["collection"], "chat/room-1");
 
     // Filter by label
@@ -711,7 +720,7 @@ async fn test_get_events_query_param_filtering() {
             .unwrap(),
     )
     .unwrap();
-    assert_eq!(body["count"], 1);
+    assert_eq!(body["events"].as_array().unwrap().len(), 1);
 
     // Filter by since
     let params_since = EventsGetParams {
@@ -731,7 +740,7 @@ async fn test_get_events_query_param_filtering() {
             .unwrap(),
     )
     .unwrap();
-    assert_eq!(body["count"], 1);
+    assert_eq!(body["events"].as_array().unwrap().len(), 1);
     assert_eq!(body["events"][0]["collection"], "sensor/temp");
 
     // Invalid limit 0 -> 400 bad_json
