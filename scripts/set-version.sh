@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Overwrite the package version in Cargo.toml and Cargo.lock.
 #
-# The publish workflow calls this to stamp the CalVer release date at build
-# time, so the checked-in source can keep a development version such as
-# 0.0.1-dev while released binaries/images report the real date.
+# The publish workflow calls this to stamp the release tag at build time, so
+# the checked-in source can keep a development version such as 0.0.1-dev while
+# released binaries/images report the exact released version.
 set -euo pipefail
 
 ver="${1:?usage: set-version.sh <version>}"
