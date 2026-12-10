@@ -162,53 +162,47 @@ pub async fn api_index(State(n): State<AppState>) -> Json<dto::ApiIndex> {
     Json(index_json(&n))
 }
 
-fn index_json(n: &AppState) -> dto::ApiIndex {
-    let mut endpoints = std::collections::BTreeMap::new();
-    endpoints.insert(
-        endpoint("GET", routes::HEALTH),
-        "liveness probe".to_string(),
-    );
-    endpoints.insert(
-        endpoint("GET", routes::NODE),
-        "node identity, public key, runtime stats, storage, and peer health".to_string(),
-    );
-    endpoints.insert(
-        endpoint("GET", routes::OPENAPI),
-        "OpenAPI 3.1 description of this API".to_string(),
-    );
-    endpoints.insert(
-        endpoint("POST", routes::EVENTS),
-        "publish a signed envelope (application/json)".to_string(),
-    );
-    endpoints.insert(
-        endpoint("GET", routes::EVENTS),
-        "list live events (query params, ETag / If-None-Match caching)".to_string(),
-    );
-    endpoints.insert(
-        endpoint("GET", routes::EVENTS_COUNT),
-        "count live events matching query parameters".to_string(),
-    );
-    endpoints.insert(
-        endpoint("GET", routes::EVENT_BY_ID),
-        "fetch one (ETag / If-None-Match)".to_string(),
-    );
-    endpoints.insert(
-        endpoint("GET", routes::EVENT_SIZE),
-        "envelope size + attached blob bytes".to_string(),
-    );
-    endpoints.insert(
-        endpoint("PUT", routes::BLOBS),
-        "raw blob upload; identity is the sha256 of the body".to_string(),
-    );
-    endpoints.insert(
-        endpoint("GET", routes::BLOB_BY_HASH),
-        "download a blob (Range / ETag)".to_string(),
-    );
-    endpoints.insert(
-        endpoint("HEAD", routes::BLOB_BY_HASH),
-        "blob metadata".to_string(),
-    );
+/// Route descriptions for the index, derived from the OpenAPI summaries
+/// so the index and the spec cannot drift apart. The spec is static, so
+/// the derived map is built once and cached. Spec paths are relative to
+/// the `/api/v1` server URL; its root (`/`) is this index itself.
+fn route_descriptions() -> &'static std::collections::BTreeMap<String, String> {
+    static CACHE: std::sync::OnceLock<std::collections::BTreeMap<String, String>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(|| {
+        let document =
+            serde_json::to_value(super::openapi::spec()).expect("openapi spec serializes");
+        let paths = document["paths"]
+            .as_object()
+            .expect("openapi spec has paths");
+        let mut routes = std::collections::BTreeMap::new();
+        for (path, item) in paths {
+            let item = item.as_object().expect("path item is an object");
+            for (lower_method, operation) in item {
+                let method = match lower_method.as_str() {
+                    "get" => "GET",
+                    "post" => "POST",
+                    "put" => "PUT",
+                    "head" => "HEAD",
+                    "delete" => "DELETE",
+                    "patch" => "PATCH",
+                    "options" => "OPTIONS",
+                    "trace" => "TRACE",
+                    _ => continue,
+                };
+                let summary = operation
+                    .get("summary")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_else(|| panic!("openapi operation {method} {path} has no summary"));
+                let wire_path = if path == "/" { "" } else { path.as_str() };
+                routes.insert(endpoint(method, wire_path), summary.to_string());
+            }
+        }
+        routes
+    })
+}
 
+fn index_json(n: &AppState) -> dto::ApiIndex {
     dto::ApiIndex {
         service: "rabta".to_string(),
         version: env!("CARGO_PKG_VERSION").to_string(),
@@ -217,7 +211,7 @@ fn index_json(n: &AppState) -> dto::ApiIndex {
         description: "shared data relay for local-first apps with signed events, peer sync, and client-encrypted blobs".to_string(),
         node_id: n.identity.node_id_hex(),
         public_key: n.identity.public_key_string(),
-        routes: endpoints,
+        routes: route_descriptions().clone(),
     }
 }
 
@@ -696,6 +690,42 @@ mod tests {
         assert!(
             body.routes.keys().all(|k| !k.contains("/sync")),
             "the route index must not advertise the internal sync endpoint"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The index descriptions are the OpenAPI summaries, derived at
+    /// runtime — this test re-derives them independently from the spec
+    /// so a renamed summary or a new route cannot silently drift.
+    #[tokio::test]
+    async fn index_descriptions_match_openapi_summaries() {
+        let (n, dir) = test_state("index-summaries");
+        let Json(body) = api_index(State(n.clone())).await;
+
+        let document = serde_json::to_value(crate::api::openapi::spec()).expect("spec serializes");
+        let mut expected = std::collections::BTreeMap::new();
+        for (path, item) in document["paths"].as_object().unwrap() {
+            for (method, operation) in item.as_object().unwrap() {
+                if !matches!(method.as_str(), "get" | "post" | "put" | "head") {
+                    continue;
+                }
+                let wire_path = if path == "/" {
+                    "/api/v1".to_string()
+                } else {
+                    format!("/api/v1{path}")
+                };
+                expected.insert(
+                    format!("{} {wire_path}", method.to_ascii_uppercase()),
+                    operation["summary"].as_str().unwrap().to_string(),
+                );
+            }
+        }
+        assert_eq!(body.routes, expected);
+        // The index lists itself and every public operation, nothing else.
+        assert_eq!(body.routes.len(), 12);
+        assert_eq!(
+            body.routes.get("GET /api/v1").map(String::as_str),
+            Some("JSON route index")
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
