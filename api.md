@@ -26,12 +26,12 @@ Every failure returns `{"error": "…", "code": "…"}` — including unknown ro
 | `bad_sig` | 401 | Missing/invalid `id`, `sig`, or `owner`; digest mismatch; signature failed. |
 | `unauthorized` | 401 | Sync authentication failed (missing/invalid peer signature, timestamp, or nonce). Peer sync only. |
 | `replay` | 409 | Sync nonce already seen. Peer sync only. |
-| `bad_collection` | 400 | `collection` does not match `^[a-z0-9/_-]{1,32}$`. |
+| `bad_collection` | 400 | Invalid `collection` (see [Event envelope](#event-envelope)). |
 | `bad_label` | 400 | Invalid label, or empty/duplicate label filter. |
-| `bad_blobs` | 400 | `blobs` missing or not 0–8 unique 64-hex hashes. |
-| `bad_owner` | 400 | `owner` is not `ed25519:<64 hex>`. |
-| `ttl_range` | 400 | Timestamp or TTL outside the allowed window. |
-| `too_large` | 413 | Event > 100,000 B, blob > 0.1% of `STORAGE`, or sync payload > 2 MB. |
+| `bad_blobs` | 400 | `blobs` missing, malformed, duplicated, or over the reference limit (see [Limits](#limits)). |
+| `bad_owner` | 400 | Invalid `owner` (see [Event envelope](#event-envelope)). |
+| `ttl_range` | 400 | Timestamp or TTL outside the allowed window (see [Limits](#limits)). |
+| `too_large` | 413 | Event, blob, or sync payload exceeds its size limit (see [Limits](#limits)). |
 | `empty_body` | 400 | Empty blob upload. |
 | `blob_not_encrypted` | 400 | Body is not a `RABTA1` container. Nothing was stored. |
 | `bad_body` | 400 | Blob upload stream failed partway. |
@@ -39,7 +39,7 @@ Every failure returns `{"error": "…", "code": "…"}` — including unknown ro
 | `disk_full` | 507 | Free space below the safety floor. |
 | `busy` | 429 | Upload slots or temp-file budget exhausted. |
 | `battery_empty` | 429 | Battery below the floor for this write. `Retry-After` gives the wait. |
-| `timeout` | 408 | Request body stalled past its deadline (publish: 15s overall; blob upload: 30s between chunks plus a size-scaled overall deadline; sync: 60s). |
+| `timeout` | 408 | Request body stalled past its deadline (see [Limits](#limits)). |
 | `not_found` | 404 | Unknown, expired, or malformed resource id; or unknown route. |
 | `method_not_allowed` | 405 | Known path, unsupported method. |
 | `internal` | 500 | Storage or filesystem failure. |
@@ -50,10 +50,10 @@ Every failure returns `{"error": "…", "code": "…"}` — including unknown ro
 | --- | --- | --- |
 | `collection` | string | `^[a-z0-9/_-]{1,32}$` |
 | `created_at` | int | Unix seconds, not in the server's future. |
-| `expires_at` | int | Unix seconds, in the future and more than 60 seconds after `created_at`; no later than 9999-12-31T23:59:59Z. There is no maximum TTL — how long data lives is the publisher's choice, not the relay's. `created_at` may be any past date. |
+| `expires_at` | int | Unix seconds, in the future; TTL window in [Limits](#limits). `created_at` may be any past date. |
 | `owner` | string | `ed25519:` + 64 hex. |
-| `labels` | string[] | ≤ 10, each `^[A-Za-z0-9:_\.\-\+\/]{1,128}$`; order preserved. |
-| `blobs` | string[] | ≤ 8 unique 64-hex hashes; `[]` for none; order preserved. |
+| `labels` | string[] | Each `^[A-Za-z0-9:_\.\-\+\/]{1,128}$`, at most the count in [Limits](#limits); order preserved. |
+| `blobs` | string[] | Unique 64-hex hashes, at most the count in [Limits](#limits); `[]` for none; order preserved. |
 | `data` | object | Opaque JSON. |
 | `id` | string | 64 hex, must equal the digest. |
 | `sig` | string | 128 hex, Ed25519 over the 32-byte digest. |
@@ -104,7 +104,7 @@ A complete signing example is in [Sign and publish](#sign-and-publish).
 
 ### Events
 
-`POST /api/v1/events` — one envelope, ≤ 100,000 bytes. `201` stored, `200` duplicate (idempotent); the body is `{"id": "…"}`. Costs 1 battery unit; duplicates are free.
+`POST /api/v1/events` — one envelope (size limit in [Limits](#limits), battery price in [Battery](#battery)). `201` stored, `200` duplicate (idempotent); the body is `{"id": "…"}`.
 
 `GET /api/v1/events` — list live, unexpired events.
 
@@ -114,7 +114,7 @@ A complete signing example is in [Sign and publish](#sign-and-publish).
 | `collection_glob` | `*` and `?` wildcard over `a-z 0-9 / _ -`, ≤ 64 chars; mutually exclusive with `collection`. |
 | `labels` | Comma-separated; all must be present. |
 | `owner` | `ed25519:<64 hex>`. |
-| `limit` | `1..100`, default `20`. |
+| `limit` | Page size (range and default in [Limits](#limits)). |
 | `cursor` | Opaque cursor from `next_cursor`. |
 | `since` / `until` | Half-open `created_at` bounds. |
 | `expires_since` / `expires_until` | Half-open `expires_at` bounds. |
@@ -133,7 +133,7 @@ The page size is `events` length; for the total matching count use `GET /api/v1/
 
 ### Blobs
 
-`PUT /api/v1/blobs` — one encrypted container, ≤ 0.1% of effective `STORAGE`:
+`PUT /api/v1/blobs` — one encrypted container (single-blob limit in [Limits](#limits)):
 
 ```text
 "RABTA1" | version=1 | salt(16) | ciphertext(min 25) | tag(16)     min 64 bytes
@@ -162,14 +162,14 @@ Anything else is `400 blob_not_encrypted`. `201` with `Location` for new bytes, 
 | `free_bytes` | Free space on the data volume. |
 | `policy_event_bytes` / `policy_blob_bytes` | Bytes protected by `POLICY`. |
 
-Charged bytes are derived, not sent: `events.bytes + blobs.claimed_bytes` (unclaimed blob bytes are `blobs.bytes − blobs.claimed_bytes`). `eviction.candidates.largest_event` is the next pressure victim; its reclaimable bytes are `envelope_bytes + blob_bytes` (shared blobs excluded), and it ranks by that times `remaining_hours`, the time until expiry at snapshot time. `limits` reports `min_ttl_s` only — there is no maximum TTL.
+Charged bytes are derived, not sent: `events.bytes + blobs.claimed_bytes` (unclaimed blob bytes are `blobs.bytes − blobs.claimed_bytes`). `eviction.candidates.largest_event` is the next pressure victim; its reclaimable bytes are `envelope_bytes + blob_bytes` (shared blobs excluded), and it ranks by that times `remaining_hours`, the time until expiry at snapshot time. `limits` reports `min_ttl_s` only (see [Limits](#limits)).
 
 ## Storage and retention
 
-- `STORAGE` is the admission budget; the eviction target is 95%. Above 90% of free disk at boot, it is clamped.
+- `STORAGE` is the admission budget; eviction stops at `storage.target_bytes`. Above 90% of free disk at boot, the budget is clamped.
 - Charged bytes: live envelopes plus blobs claimed by a live event.
 - An unclaimed blob expires 6 hours after upload. A claimed blob expires with the latest live event that references it. Reads and re-uploads never extend a deadline.
-- Unclaimed blobs are capped at 10% of the budget and 100 blobs; the coldest (least recently read) go first.
+- Unclaimed blobs are capped (see [Limits](#limits)); the coldest (least recently read) go first.
 - Under pressure, events go first, highest `reclaimable_bytes * remaining_hours` first, where `reclaimable_bytes` is the envelope plus blobs only that event claims and `remaining_hours` is the time left until `expires_at`. Ranking looks forward from now, not back at the original TTL, so near-expiry events are protected and fresh long-lived events go first. Then claimed blobs.
 - `POLICY`-matching events and their blobs are exempt from pressure eviction but still expire at `expires_at`.
 
@@ -197,13 +197,17 @@ Writes cost battery. `STORAGE` bounds capacity and TTL bounds time; evicted data
 | Limit | Value |
 | --- | --- |
 | Event envelope | 100,000 bytes |
-| Event TTL | > 60 seconds; no maximum lifetime (`expires_at` ≤ 9999-12-31T23:59:59Z) |
+| Event TTL | > 60 seconds after `created_at`, in the future; no maximum TTL — lifetime is the publisher's choice (`expires_at` ≤ 9999-12-31T23:59:59Z) |
 | Labels per event | 10 |
+| Blob references per event | 8 |
 | Event list page | 1–100 (default 20) |
 | Single blob | 0.1% of effective `STORAGE` |
+| Sync payload | 2 MiB + 64 KiB framing |
 | Unclaimed blobs | 10% of `STORAGE`, at most 100; coldest evicted first |
 | Concurrent blob uploads | 8 |
-| Upload stall timeout | 30 seconds between chunks |
+| Upload stall timeout | 30 seconds between chunks, plus a size-scaled overall deadline |
+| Publish body read | 15 seconds overall |
+| Sync body read | 60 seconds |
 | Reaper interval | 300 seconds |
 | Policy rules | 16 |
 
@@ -222,7 +226,7 @@ Set variables in the environment or in `/data/config.env` as `KEY=VALUE` lines; 
 | `BITCOIN` | empty | Optional donation address, display-only. |
 | `RUST_LOG` | `info` | Log filter. |
 
-`POLICY` shape (at most 16 rules, 32 values per field, 256 bytes per pattern):
+`POLICY` shape (rule count in [Limits](#limits); 32 values per field, 256 bytes per pattern):
 
 ```json
 {"rules": [
@@ -234,7 +238,7 @@ Set variables in the environment or in `/data/config.env` as `KEY=VALUE` lines; 
 
 Fields are optional: `owner`, `collection`, `labels` include, and `not_owner`, `not_collection`, `not_labels` exclude. An omitted or empty field is a no-op; in a positive field `*` matches anything, while in a negated field `*` is refused (it would exclude every record). Within a rule, fields are AND'ed (a negated field excludes anything matching any of its values) and values OR'ed; rules are OR'ed. `*` matches any characters; matching is case-sensitive.
 
-Numeric bounds are also optional and AND with everything else: `min_size` / `max_size` compare envelope bytes, `older_than_days` / `newer_than_days` compare age from `created_at` (evaluated when the query runs), and `min_ttl_days` / `max_ttl_days` compare the original TTL (`expires_at - created_at`). Values are positive integers, bounded so the arithmetic stays representable (100,000 bytes; day bounds up to the 9999-12-31 timestamp range), and an inverted pair (`min > max`, or `newer_than_days > older_than_days`) refuses boot. These bounds are operator policy for exemption matching, not a limit on event lifetime — events have no maximum TTL.
+Numeric bounds are also optional and AND with everything else: `min_size` / `max_size` compare envelope bytes, `older_than_days` / `newer_than_days` compare age from `created_at` (evaluated when the query runs), and `min_ttl_days` / `max_ttl_days` compare the original TTL (`expires_at - created_at`). Values are positive integers, bounded so the arithmetic stays representable, and an inverted pair (`min > max`, or `newer_than_days > older_than_days`) refuses boot. These bounds are operator policy for exemption matching, not a limit on event lifetime.
 
 ## Sign and publish
 
