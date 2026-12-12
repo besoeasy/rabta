@@ -145,10 +145,16 @@ pub const MAX_ENVELOPE: usize = 100_000;
 /// that lists a blob keeps it until the event's own expiry; validation still
 /// never requires the blob to exist.
 pub const MAX_BLOB_REFS: usize = 8;
-/// Latest accepted `expires_at`: 9999-12-31T23:59:59Z. This is a timestamp
-/// sanity ceiling (the representable range), not a retention policy: Rabta is
-/// a dumb relay and imposes no maximum lifetime on events. How long data
-/// lives is the publisher's choice; storage pressure is handled by eviction.
+/// Maximum event lifetime: `expires_at - created_at` must not exceed 400
+/// days. Compiled-in protocol constant — same in every build, with no
+/// config knob and no POLICY bypass: enforcement happens at ingest in
+/// `parse_and_verify`, before POLICY (eviction exemption only) is ever
+/// consulted.
+pub const MAX_TTL_SECONDS: i64 = 400 * 86400;
+/// Latest representable `expires_at`: 9999-12-31T23:59:59Z. Timestamp
+/// sanity ceiling only (also the clamp eviction ranking applies to corrupt
+/// or legacy rows); the acceptance limit for new events is
+/// [`MAX_TTL_SECONDS`].
 pub const MAX_EXPIRY_SECONDS: i64 = 253_402_300_799;
 pub const MIN_TTL_SECONDS: i64 = 60; // expires_at must be > created_at + 60s
 /// An unclaimed blob lives 6 hours from its first upload. Reads do not

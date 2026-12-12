@@ -39,7 +39,7 @@ Rabta is built from two primitives, and everything else is policy around them.
 
 **The node is a relay, not an app.** It does not know what a "chat message" or "agent memory" is. Your client defines meaning, signs writes, encrypts payloads, verifies what it reads, and retries when a node is unreachable.
 
-**Storage is bounded and temporary.** Every event carries `expires_at` (see [Limits](api.md#limits)); under pressure, events with the most remaining lifetime go first, so near-expiry data is protected (see [Storage and retention](api.md#storage-and-retention)).
+**Storage is bounded and temporary.** Every event carries `expires_at`, at most 400 days after `created_at` — a compiled-in protocol cap, identical in every build (see [Limits](api.md#limits)); under pressure, events with the most remaining lifetime go first, so near-expiry data is protected (see [Storage and retention](api.md#storage-and-retention)).
 
 ![Storage and eviction: charged bytes against the STORAGE budget; the reaper expires first, then evicts under pressure; POLICY exempts pressure eviction but not expiry](docs/assets/storage-eviction.svg)
 
@@ -80,7 +80,7 @@ Publish your first event with the signing example in the [API reference](api.md#
 
 - **Signed, immutable events** — Ed25519 authors, SHA-256 ids, canonical JSON, collection and label filters, cursor pagination, ETags.
 - **Client-encrypted blobs** — content-addressed, range requests, attached to events.
-- **TTL and retention** — bounded storage with expiry-first reaping and pressure eviction (see [Storage and retention](api.md#storage-and-retention)).
+- **TTL and retention** — 400-day maximum TTL; bounded storage with expiry-first reaping and pressure eviction (see [Storage and retention](api.md#storage-and-retention)).
 - **Peer sync** — nodes replicate to each other with signed requests.
 - **Battery** — writes cost a regenerating budget, a built-in rate limit instead of an account system.
 - **Dashboard and OpenAPI** — a live status page plus `/api/v1/openapi.json` for agents and generators.

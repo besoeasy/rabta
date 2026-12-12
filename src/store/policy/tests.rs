@@ -279,11 +279,12 @@ fn numeric_bounds_parse_and_validate() {
         assert!(e.contains("must be <="), "{bad}: {e}");
     }
 
-    // Caps: the envelope limit of the protocol, and the timestamp-range cap
-    // on day bounds. There is no maximum event TTL (401 days is fine now);
-    // day bounds are capped only where the arithmetic stays representable.
+    // Caps: the envelope limit of the protocol, and the 400-day protocol
+    // TTL cap on day bounds. POLICY never bypasses the cap, so a bound
+    // above it could never match a valid event and refuses boot.
     assert!(PolicyRules::parse(r#"{"rules":[{"min_size":100001}]}"#).is_err());
-    assert!(PolicyRules::parse(r#"{"rules":[{"older_than_days":401}]}"#).is_ok());
+    assert!(PolicyRules::parse(r#"{"rules":[{"older_than_days":401}]}"#).is_err());
+    assert!(PolicyRules::parse(r#"{"rules":[{"min_ttl_days":401}]}"#).is_err());
     assert!(PolicyRules::parse(r#"{"rules":[{"min_size":100000}]}"#).is_ok());
     assert!(PolicyRules::parse(r#"{"rules":[{"older_than_days":400}]}"#).is_ok());
     let too_many_days = format!(

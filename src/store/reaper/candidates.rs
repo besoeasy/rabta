@@ -11,7 +11,9 @@ use super::now;
 /// Cap on the remaining lifetime used in ranking arithmetic. Internal
 /// mechanics only: it keeps `footprint * remaining_hours` inside `i64` even
 /// for corrupt legacy rows, and never causes an ingest rejection. Valid
-/// events (expiry at most 9999-12-31) stay far below it.
+/// events (TTL at most 400 days, the compiled-in protocol cap) stay far
+/// below it; `MAX_EXPIRY_SECONDS` likewise only clamps legacy/corrupt rows
+/// here, it is not an acceptance limit.
 pub(super) const MAX_REMAINING_HOURS: i64 = 100_000_000;
 
 /// One pressure-eviction candidate: a live event plus the blobs only it keeps

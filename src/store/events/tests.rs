@@ -1,6 +1,6 @@
 use super::*;
 
-use crate::db::MAX_EXPIRY_SECONDS;
+use crate::db::MAX_TTL_SECONDS;
 use crate::types::{BlobHash, EventId, OwnerKey, Timestamp};
 use serde_json::Value;
 
@@ -456,39 +456,45 @@ fn empty_blobs_are_valid_and_present() {
 }
 
 #[test]
-fn ttl_has_no_maximum_lifetime() {
+fn ttl_is_capped_at_400_days() {
     let now = 1_700_000_000;
+    let max_ttl = now + MAX_TTL_SECONDS;
 
-    // Far beyond the old 400-day cap: lifetime is the publisher's choice.
-    let thirty_years = now + 30 * 365 * 86400;
+    // Exactly at the compiled-in cap: accepted.
     assert!(
-        parse_and_verify(&signed_envelope(now, thirty_years), now).is_ok(),
-        "30-year ttl was rejected"
+        parse_and_verify(&signed_envelope(now, max_ttl), now).is_ok(),
+        "ttl at the 400-day cap was rejected"
     );
 
-    // The ceiling itself is accepted; one second past it is not. This is the
-    // representable timestamp range, not a retention policy.
-    assert!(
-        parse_and_verify(&signed_envelope(now, MAX_EXPIRY_SECONDS), now).is_ok(),
-        "expiry at the timestamp ceiling was rejected"
-    );
-    let err = match parse_and_verify(&signed_envelope(now, MAX_EXPIRY_SECONDS + 1), now) {
-        Ok(_) => panic!("expiry beyond the timestamp ceiling was accepted"),
-        Err(e) => e,
-    };
-    assert_eq!(err.code, "ttl_range");
+    // One second past the cap, and far beyond it: rejected. No config or
+    // POLICY bypass exists — this gate is the only ingest path.
+    for expires in [max_ttl + 1, now + 30 * 365 * 86400] {
+        let err = match parse_and_verify(&signed_envelope(now, expires), now) {
+            Ok(_) => panic!("ttl beyond the 400-day cap was accepted"),
+            Err(e) => e,
+        };
+        assert_eq!(err.code, "ttl_range");
+    }
 }
 
 #[test]
-fn backdated_created_at_with_future_expiry_is_accepted() {
+fn backdated_created_at_beyond_cap_is_rejected() {
     let now = 1_700_000_000;
-    // Created a decade ago (original TTL > 10 years), expiring tomorrow:
-    // the old cap measured `expires_at - created_at` and rejected this even
-    // though its remaining life is one day.
+    // Created a decade ago, expiring tomorrow: original TTL > 10 years, so
+    // the 400-day cap rejects it even though its remaining life is one day.
+    // (No backward compatibility: such events are not grandfathered.)
     let created = now - 10 * 365 * 86400;
+    let err = match parse_and_verify(&signed_envelope(created, now + 86400), now) {
+        Ok(_) => panic!("backdated event beyond the cap was accepted"),
+        Err(e) => e,
+    };
+    assert_eq!(err.code, "ttl_range");
+
+    // Backdated but within the cap is still accepted.
+    let created = now - 86400;
     assert!(
         parse_and_verify(&signed_envelope(created, now + 86400), now).is_ok(),
-        "backdated event expiring tomorrow was rejected"
+        "backdated event within the cap was rejected"
     );
 }
 
