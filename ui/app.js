@@ -1,4 +1,5 @@
 import { node, startNodePolling } from './lib/store.js';
+import { fmtUptime } from './lib/format.js';
 import VitalsGrid from './components/vitals-grid.js';
 import StoragePanel from './components/storage-panel.js';
 import EvictionWatch from './components/eviction-watch.js';
@@ -17,7 +18,8 @@ const App = {
     const versionText = computed(() => (node.data?.version ? 'v' + node.data.version : 'v…'));
     const online = computed(() => node.data != null);
     const onlineText = computed(() => (online.value ? 'Node online' : 'Connecting…'));
-    return { versionText, online, onlineText };
+    const uptimeText = computed(() => (node.data?.uptime_s != null ? `uptime ${fmtUptime(node.data.uptime_s)}` : ''));
+    return { versionText, online, onlineText, uptimeText };
   },
 };
 

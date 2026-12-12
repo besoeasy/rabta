@@ -1,6 +1,6 @@
 import { computed } from '../lib/vue.js';
 import { node } from '../lib/store.js';
-import { clamp, fmtBytes, fmtCount, fmtRate, fmtShare, fmtUptime, sweepAge } from '../lib/format.js';
+import { clamp, fmtBytes, fmtCount, fmtRate, fmtShare, sweepAge } from '../lib/format.js';
 import { useCountUp, useTrend } from '../lib/motion.js';
 
 export default {
@@ -16,7 +16,6 @@ export default {
     const eventsTrend = useTrend(events);
     const blobsTrend = useTrend(blobs);
     const storageTrend = useTrend(storage);
-    const uptime = computed(() => fmtUptime(node.data?.uptime_s));
     const regen = computed(() => {
       const rate = node.data?.limits?.battery?.regen_per_sec;
       return rate != null ? fmtRate(rate) : '—';
@@ -39,7 +38,7 @@ export default {
     const peers = computed(() => node.data?.peers?.items?.length ?? 0);
     const peersText = computed(() => `${peers.value} peer${peers.value === 1 ? '' : 's'}`);
     return {
-      eventsText, blobsText, storageText, uptime, regen, sweep,
+      eventsText, blobsText, storageText, regen, sweep,
       eventsSub, blobsSub, storageSub, storagePct, peersText,
       eventsTrend, blobsTrend, storageTrend,
     };
@@ -50,7 +49,6 @@ export default {
         <div class="vital is-hero" style="--d:.4s"><b>{{ eventsText }}</b><span class="k">live events<i v-if="eventsTrend" class="trend" :class="eventsTrend > 0 ? 'up' : 'down'" :title="eventsTrend > 0 ? 'up since last poll' : 'down since last poll'" aria-hidden="true">{{ eventsTrend > 0 ? '↑' : '↓' }}</i></span><small>{{ eventsSub }}</small></div>
         <div class="vital" style="--d:.46s"><b>{{ blobsText }}</b><span class="k">blobs<i v-if="blobsTrend" class="trend" :class="blobsTrend > 0 ? 'up' : 'down'" :title="blobsTrend > 0 ? 'up since last poll' : 'down since last poll'" aria-hidden="true">{{ blobsTrend > 0 ? '↑' : '↓' }}</i></span><small>{{ blobsSub }}</small></div>
         <div class="vital" style="--d:.52s"><b>{{ storageText }}</b><span class="k">storage used<i v-if="storageTrend" class="trend" :class="storageTrend > 0 ? 'up' : 'down'" :title="storageTrend > 0 ? 'up since last poll' : 'down since last poll'" aria-hidden="true">{{ storageTrend > 0 ? '↑' : '↓' }}</i></span><small>{{ storageSub }}</small><div class="vital-bar" aria-hidden="true"><i :style="{ width: storagePct + '%' }"></i></div></div>
-        <div class="vital" style="--d:.58s"><b>{{ uptime }}</b><span class="k">uptime</span><small>this process</small></div>
       </div>
       <div class="vitals-ops">
         <span><em>regen</em>&nbsp;{{ regen }}</span>
