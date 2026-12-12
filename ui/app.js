@@ -16,7 +16,9 @@ const App = {
   setup() {
     startNodePolling();
     const versionText = computed(() => (node.data?.version ? 'v' + node.data.version : 'v…'));
-    return { versionText };
+    const online = computed(() => node.data != null);
+    const onlineText = computed(() => (online.value ? 'Node online' : 'Connecting…'));
+    return { versionText, online, onlineText };
   },
 };
 

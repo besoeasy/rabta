@@ -36,23 +36,26 @@ export default {
       ? `of ${fmtBytes(budget.value)} · ${fmtShare(storage.value, budget.value)}`
       : 'no budget'));
     const storagePct = computed(() => (budget.value > 0 ? clamp(storage.value / budget.value * 100) : 0));
+    const peers = computed(() => node.data?.peers?.items?.length ?? 0);
+    const peersText = computed(() => `${peers.value} peer${peers.value === 1 ? '' : 's'}`);
     return {
       eventsText, blobsText, storageText, uptime, regen, sweep,
-      eventsSub, blobsSub, storageSub, storagePct,
+      eventsSub, blobsSub, storageSub, storagePct, peersText,
       eventsTrend, blobsTrend, storageTrend,
     };
   },
   template: `
     <div class="vitals" role="group" aria-label="Node vitals">
       <div class="vitals-primary">
-        <div class="vital" style="--d:.4s"><span class="k">live events<i v-if="eventsTrend" class="trend" :class="eventsTrend > 0 ? 'up' : 'down'" :title="eventsTrend > 0 ? 'up since last poll' : 'down since last poll'" aria-hidden="true">{{ eventsTrend > 0 ? '↑' : '↓' }}</i></span><b>{{ eventsText }}</b><small>{{ eventsSub }}</small></div>
-        <div class="vital" style="--d:.46s"><span class="k">blobs<i v-if="blobsTrend" class="trend" :class="blobsTrend > 0 ? 'up' : 'down'" :title="blobsTrend > 0 ? 'up since last poll' : 'down since last poll'" aria-hidden="true">{{ blobsTrend > 0 ? '↑' : '↓' }}</i></span><b>{{ blobsText }}</b><small>{{ blobsSub }}</small></div>
-        <div class="vital" style="--d:.52s"><span class="k">storage<i v-if="storageTrend" class="trend" :class="storageTrend > 0 ? 'up' : 'down'" :title="storageTrend > 0 ? 'up since last poll' : 'down since last poll'" aria-hidden="true">{{ storageTrend > 0 ? '↑' : '↓' }}</i></span><b>{{ storageText }}</b><small>{{ storageSub }}</small><div class="vital-bar" aria-hidden="true"><i :style="{ width: storagePct + '%' }"></i></div></div>
+        <div class="vital is-hero" style="--d:.4s"><b>{{ eventsText }}</b><span class="k">live events<i v-if="eventsTrend" class="trend" :class="eventsTrend > 0 ? 'up' : 'down'" :title="eventsTrend > 0 ? 'up since last poll' : 'down since last poll'" aria-hidden="true">{{ eventsTrend > 0 ? '↑' : '↓' }}</i></span><small>{{ eventsSub }}</small></div>
+        <div class="vital" style="--d:.46s"><b>{{ blobsText }}</b><span class="k">blobs<i v-if="blobsTrend" class="trend" :class="blobsTrend > 0 ? 'up' : 'down'" :title="blobsTrend > 0 ? 'up since last poll' : 'down since last poll'" aria-hidden="true">{{ blobsTrend > 0 ? '↑' : '↓' }}</i></span><small>{{ blobsSub }}</small></div>
+        <div class="vital" style="--d:.52s"><b>{{ storageText }}</b><span class="k">storage used<i v-if="storageTrend" class="trend" :class="storageTrend > 0 ? 'up' : 'down'" :title="storageTrend > 0 ? 'up since last poll' : 'down since last poll'" aria-hidden="true">{{ storageTrend > 0 ? '↑' : '↓' }}</i></span><small>{{ storageSub }}</small><div class="vital-bar" aria-hidden="true"><i :style="{ width: storagePct + '%' }"></i></div></div>
+        <div class="vital" style="--d:.58s"><b>{{ uptime }}</b><span class="k">uptime</span><small>this process</small></div>
       </div>
       <div class="vitals-ops">
-        <span><em>uptime</em>&nbsp;{{ uptime }}</span>
         <span><em>regen</em>&nbsp;{{ regen }}</span>
         <span><em>last sweep</em>&nbsp;{{ sweep }}</span>
+        <span><em>peers</em>&nbsp;{{ peersText }}</span>
       </div>
     </div>
   `,
