@@ -94,7 +94,7 @@
   .lede strong{color:var(--ink);font-weight:600}
 
   /* ---------- footer ---------- */
-  .page-foot{display:flex;flex-direction:column;width:100vw;margin-left:calc(50% - 50vw);padding:clamp(48px,7vw,84px) 28px 22px;margin-top:14px;border-top:1px solid var(--line2)}
+  .page-foot{display:flex;flex-direction:column;width:100vw;margin-left:calc(50% - 50vw);padding:clamp(48px,7vw,84px) max(28px,calc((100vw - 1200px)/2 + 28px)) 22px;margin-top:14px;border-top:1px solid var(--line2)}
   .foot-top{display:grid;grid-template-columns:1.12fr .88fr;gap:clamp(28px,5vw,72px);align-items:start;width:100%}
   .foot-big{font-size:clamp(3rem,7.5vw,5.75rem);font-weight:650;letter-spacing:-.045em;line-height:.98}
   .foot-sub{margin-top:22px;max-width:46ch;font-size:1rem;line-height:1.65;color:var(--muted);text-wrap:pretty}
