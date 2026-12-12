@@ -102,7 +102,6 @@ export default {
           <a href="https://github.com/besoeasy/rabta" target="_blank" rel="noopener noreferrer">GitHub <span aria-hidden="true">&#8599;</span></a>
           <a href="https://github.com/besoeasy/rabta/pkgs/container/rabta" target="_blank" rel="noopener noreferrer">Container <span aria-hidden="true">&#8599;</span></a>
           <a href="https://github.com/besoeasy/rabta/releases" target="_blank" rel="noopener noreferrer">Releases <span aria-hidden="true">&#8599;</span></a>
-          <a href="https://rabta.space" target="_blank" rel="noopener noreferrer">rabta.space <span aria-hidden="true">&#8599;</span></a>
           <a href="https://github.com/besoeasy/rabta/blob/main/api.md" target="_blank" rel="noopener noreferrer">API reference <span aria-hidden="true">&#8599;</span></a>
           <a href="https://github.com/besoeasy/rabta/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">License <span aria-hidden="true">&#8599;</span></a>
         </nav>
