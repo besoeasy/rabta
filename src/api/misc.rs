@@ -86,10 +86,6 @@ fn ui_asset_lookup(path: &str) -> Option<(&'static str, &'static [u8])> {
             "text/javascript; charset=utf-8",
             include_bytes!("../../ui/components/eviction-watch.js"),
         )),
-        "components/sync-battery.js" => Some((
-            "text/javascript; charset=utf-8",
-            include_bytes!("../../ui/components/sync-battery.js"),
-        )),
         "components/recent-events.js" => Some((
             "text/javascript; charset=utf-8",
             include_bytes!("../../ui/components/recent-events.js"),
