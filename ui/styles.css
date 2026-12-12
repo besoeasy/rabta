@@ -493,8 +493,10 @@
   .proto-title{font-size:0.9375rem;font-weight:500;letter-spacing:0}
   .proto-lede{font-size:0.8125rem;line-height:1.7;color:var(--muted);text-wrap:pretty}
   .proto-meta{font-family:var(--mono);font-size:0.5625rem;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
-  .proto-rows{display:flex;flex-direction:column;gap:4px;min-width:0}
-  .proto-row{display:grid;grid-template-columns:44px 1fr auto;gap:18px;align-items:center;padding:13px 12px;border-radius:16px;transition:background .2s}
+  .proto-rows-viewport{overflow:hidden;min-width:0;transition:height .65s ease}
+  .proto-rows{display:flex;flex-direction:column;gap:4px;min-width:0;will-change:transform}
+  .proto-row{display:grid;grid-template-columns:44px 1fr auto;gap:18px;align-items:center;padding:13px 12px;border-radius:16px;transition:opacity .65s ease,background .2s}
+  .proto-row.is-leaving{opacity:0}
   .proto-row:hover{background:rgba(255,255,255,.045)}
   .proto-tile{display:grid;place-items:center;width:44px;height:44px;border-radius:12px;background:#0b0d13;border:1px solid var(--line);color:var(--ink);transition:color .2s,border-color .2s}
   .proto-row:hover .proto-tile{color:var(--accent);border-color:rgba(212,255,122,.35)}
