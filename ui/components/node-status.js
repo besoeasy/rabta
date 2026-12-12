@@ -1,6 +1,6 @@
 import { computed } from '../lib/vue.js';
 import { node } from '../lib/store.js';
-import { clamp, fmtCount, fmtRate, hostOf, num, originOf, syncAge } from '../lib/format.js';
+import { clamp, fmtBytes, fmtCount, fmtRate, hostOf, num, originOf, syncAge } from '../lib/format.js';
 import { identityMark } from '../lib/sigil.js';
 
 export default {
@@ -61,6 +61,7 @@ export default {
       : null));
     const pctText = computed(() => (pct.value == null ? '—' : Math.round(pct.value) + '%'));
     const battMode = computed(() => battery.value?.mode ?? '—');
+    const batteryWarn = computed(() => battery.value != null && battMode.value !== 'readwrite');
     const batterySub = computed(() => {
       const b = battery.value;
       if (!b || !(b.max > 0)) return '';
@@ -72,11 +73,17 @@ export default {
     const budget = computed(() => data.value.storage?.store_bytes ?? 0);
     const used = computed(() => (data.value.events?.bytes ?? 0) + (data.value.blobs?.claimed_bytes ?? 0));
     const evicting = computed(() => budget.value > 0 && used.value > budget.value);
+    const eventsSub = computed(() => fmtBytes(data.value.events?.bytes ?? 0));
+    const blobsSub = computed(() => {
+      const live = data.value.blobs?.live ?? 0;
+      const unclaimed = data.value.blobs?.unclaimed ?? 0;
+      return `claimed ${fmtCount(Math.max(0, live - unclaimed))} · unclaimed ${fmtCount(unclaimed)}`;
+    });
 
     return {
       peers, peerStateText, peerStateDetail, peerDotClass, configuredPeers,
-      battery, pct, pctText, battMode, batterySub, evicting,
-      nodeId, nodeShort, mark,
+      battery, pct, pctText, battMode, batteryWarn, batterySub, evicting,
+      nodeId, nodeShort, mark, eventsSub, blobsSub,
       eventsText: computed(() => fmtCount(data.value.events?.live ?? 0)),
       blobsText: computed(() => fmtCount(data.value.blobs?.live ?? 0)),
     };
@@ -84,47 +91,61 @@ export default {
   template: `
     <div class="console-wrap" id="console">
       <div class="console rise" style="--d:.4s">
-        <div class="sec-head">
-          <h2>Node status</h2>
-          <span class="meta sec-id">
-            <span class="node-mark" v-html="mark" :title="nodeId"></span>
-            <code v-if="nodeShort">{{ nodeShort }}</code>
-            <span class="live-tag">live</span>
-          </span>
-        </div>
-        <div class="status-grid">
-          <div class="status-block" id="peers">
-            <div class="k">peers <span class="count">{{ peers.length }}</span></div>
-            <div class="peer-state">
-              <b><i class="peer-dot" :class="peerDotClass" aria-hidden="true"></i>{{ peerStateText }}</b>
-              <span class="muted">{{ peerStateDetail }}</span>
-            </div>
-            <div v-if="peers.length">
-              <div class="node-list">
-                <div class="node" v-for="peer in peers" :key="peer.url" :title="peer.title">
-                  <span class="dot" :class="peer.errored ? 'bad' : 'live'"></span>
-                  <div><span class="host">{{ peer.host }}</span><span class="when" :class="{ bad: peer.errored }">{{ peer.when }}</span></div>
-                  <div class="meter"><i :style="{ width: (peer.pct ?? 0) + '%' }"></i></div>
-                  <span class="pc">{{ peer.pct == null ? '—' : Math.round(peer.pct) + '%' }}</span>
-                </div>
+        <div class="con-layout">
+          <div class="con-rail">
+            <h2 class="con-title">Node status</h2>
+            <span class="meta sec-id">
+              <span class="node-mark" v-html="mark" :title="nodeId"></span>
+              <code v-if="nodeShort">{{ nodeShort }}</code>
+              <span class="live-tag">live</span>
+            </span>
+            <p class="con-lede">This node replicates with <strong>{{ peers.length }} of {{ configuredPeers }} configured peers</strong> — battery at <strong>{{ pctText }}</strong> in <strong>{{ battMode }}</strong> mode, holding <strong>{{ eventsText }}</strong> events and <strong>{{ blobsText }}</strong> blobs.</p>
+          </div>
+          <div class="con-content">
+            <div class="con-stats">
+              <div class="con-stat is-hero" :class="{ 'is-warn': batteryWarn }">
+                <b class="con-big">{{ pctText }}</b>
+                <span class="con-stat-label">sync battery &middot; {{ battMode }}</span>
+                <div class="con-track" aria-hidden="true"><i :style="{ width: (pct ?? 0) + '%' }"></i></div>
+                <div class="con-sub" v-if="batterySub">{{ batterySub }}</div>
+              </div>
+              <div class="con-stat">
+                <b class="con-big">{{ peers.length }}</b>
+                <span class="con-stat-label">peers connected</span>
+                <small class="con-stat-sub">{{ peerStateText }}</small>
+              </div>
+              <div class="con-stat">
+                <b class="con-big">{{ eventsText }}</b>
+                <span class="con-stat-label">events</span>
+                <small class="con-stat-sub">{{ eventsSub }}</small>
+              </div>
+              <div class="con-stat">
+                <b class="con-big">{{ blobsText }}</b>
+                <span class="con-stat-label">blobs</span>
+                <small class="con-stat-sub">{{ blobsSub }}</small>
               </div>
             </div>
-            <div class="peer-setup" v-else>
-              <code class="peer-sync-example">SYNC=https://peer.example.com</code>
-              <a class="peer-docs" href="https://github.com/besoeasy/rabta" target="_blank" rel="noopener noreferrer">Peer docs &nearr;</a>
+            <div class="con-peers" id="peers">
+              <div v-if="peers.length">
+                <div class="node-list">
+                  <div class="node" v-for="peer in peers" :key="peer.url" :title="peer.title">
+                    <span class="dot" :class="peer.errored ? 'bad' : 'live'"></span>
+                    <div><span class="host">{{ peer.host }}</span><span class="when" :class="{ bad: peer.errored }">{{ peer.when }}</span></div>
+                    <div class="meter"><i :style="{ width: (peer.pct ?? 0) + '%' }"></i></div>
+                    <span class="pc">{{ peer.pct == null ? '—' : Math.round(peer.pct) + '%' }}</span>
+                  </div>
+                </div>
+              </div>
+              <div class="peer-setup" v-else>
+                <span class="peer-state-text"><i class="peer-dot" :class="peerDotClass" aria-hidden="true"></i>{{ peerStateText }}</span>
+                <code class="peer-sync-example">SYNC=https://peer.example.com</code>
+                <a class="peer-docs" href="https://github.com/besoeasy/rabta" target="_blank" rel="noopener noreferrer">Peer docs &nearr;</a>
+              </div>
             </div>
-          </div>
-          <div class="status-block">
-            <div class="k">sync battery</div>
-            <div class="con-val"><span>{{ pctText }}</span><small>{{ battMode }}</small></div>
-            <div class="con-track" aria-hidden="true"><i :style="{ width: (pct ?? 0) + '%' }"></i></div>
-            <div class="con-sub" v-if="batterySub">{{ batterySub }}</div>
-          </div>
-          <div class="status-block">
-            <div class="k">data</div>
-            <div class="status-row"><span>events</span><b>{{ eventsText }}</b></div>
-            <div class="status-row"><span>blobs</span><b>{{ blobsText }}</b></div>
-            <div class="status-row"><span>eviction</span><span class="status-pill" :class="evicting ? 'warn' : 'ok'">{{ evicting ? 'pressure' : 'idle' }}</span></div>
+            <div class="con-foot">
+              <span class="con-foot-item">Eviction <span class="status-pill" :class="evicting ? 'warn' : 'ok'">{{ evicting ? 'pressure' : 'idle' }}</span></span>
+              <span class="con-foot-detail">{{ peerStateDetail }}</span>
+            </div>
           </div>
         </div>
       </div>
