@@ -75,7 +75,6 @@
   .hero-copy{min-width:0}
   .hero-copy .sub{margin:0 0 14px}
   .hero-copy .lede{margin:0;max-width:48ch}
-  .hero-copy .cta{justify-content:flex-start;margin-top:24px}
   .badge{display:inline-flex;align-items:center;gap:8px;padding:5px 11px;border:1px solid var(--line);border-radius:var(--r-pill);font-size:0.71875rem;font-weight:500;letter-spacing:.02em}
   .badge b{font-weight:600;color:var(--blue)}
   .pill{display:inline-flex;align-items:center;gap:7px;padding:5px 10px;border:1px solid var(--line);border-radius:var(--r-pill);font-size:0.65625rem;font-weight:600;letter-spacing:.08em;text-transform:uppercase;background:var(--card)}
@@ -93,14 +92,6 @@
   .sub{margin:0 auto;max-width:52ch;font-size:1.0625rem;line-height:1.55;letter-spacing:-.012em;text-wrap:pretty;color:var(--ink)}
   .lede{margin:0 auto;max-width:56ch;font-size:0.875rem;line-height:1.65;letter-spacing:-.005em;color:var(--muted);text-wrap:pretty}
   .lede strong{color:var(--ink);font-weight:600}
-  .cta{display:flex;gap:10px;justify-content:center;align-items:center;margin-top:4px;flex-wrap:wrap}
-  .cta-split{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:var(--r-pill);background:var(--card);overflow:hidden;backdrop-filter:blur(10px)}
-  .cta-split a{display:inline-flex;align-items:center;gap:8px;font-size:0.875rem;text-decoration:none}
-  .cta-split .go{padding:13px 20px;background:var(--accent);color:#0a0a0a;font-weight:600;transition:background .2s}
-  .cta-split .go:hover{background:#e2ff9e}
-  .cta-split .src{padding:13px 17px;color:var(--ink);transition:background .2s}
-  .cta-split .src:hover{background:rgba(255,255,255,.06)}
-  .cta-split svg{width:1.05em;height:1.05em;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
 
   /* ---------- footer ---------- */
   .page-foot{display:flex;flex-direction:column;width:100vw;margin-left:calc(50% - 50vw);padding:clamp(48px,7vw,84px) 28px 22px;margin-top:14px;border-top:1px solid var(--line2)}
