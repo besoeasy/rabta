@@ -91,62 +91,56 @@ export default {
   template: `
     <div class="console-wrap" id="console">
       <div class="console rise" style="--d:.4s">
-        <div class="con-layout">
-          <div class="con-rail">
-            <h2 class="con-title">Node status</h2>
-            <span class="meta sec-id">
-              <span class="node-mark" v-html="mark" :title="nodeId"></span>
-              <code v-if="nodeShort">{{ nodeShort }}</code>
-              <span class="live-tag">live</span>
-            </span>
-            <p class="con-lede">This node replicates with <strong>{{ peers.length }} of {{ configuredPeers }} configured peers</strong> — battery at <strong>{{ pctText }}</strong> in <strong>{{ battMode }}</strong> mode, holding <strong>{{ eventsText }}</strong> events and <strong>{{ blobsText }}</strong> blobs.</p>
-          </div>
-          <div class="con-content">
-            <div class="con-stats">
-              <div class="con-stat is-hero" :class="{ 'is-warn': batteryWarn }">
-                <b class="con-big">{{ pctText }}</b>
-                <span class="con-stat-label">sync battery &middot; {{ battMode }}</span>
-                <div class="con-track" aria-hidden="true"><i :style="{ width: (pct ?? 0) + '%' }"></i></div>
-                <div class="con-sub" v-if="batterySub">{{ batterySub }}</div>
-              </div>
-              <div class="con-stat">
-                <b class="con-big">{{ peers.length }}</b>
-                <span class="con-stat-label">peers connected</span>
-                <small class="con-stat-sub">{{ peerStateText }}</small>
-              </div>
-              <div class="con-stat">
-                <b class="con-big">{{ eventsText }}</b>
-                <span class="con-stat-label">events</span>
-                <small class="con-stat-sub">{{ eventsSub }}</small>
-              </div>
-              <div class="con-stat">
-                <b class="con-big">{{ blobsText }}</b>
-                <span class="con-stat-label">blobs</span>
-                <small class="con-stat-sub">{{ blobsSub }}</small>
-              </div>
-            </div>
-            <div class="con-peers" id="peers">
-              <div v-if="peers.length">
-                <div class="node-list">
-                  <div class="node" v-for="peer in peers" :key="peer.url" :title="peer.title">
-                    <span class="dot" :class="peer.errored ? 'bad' : 'live'"></span>
-                    <div><span class="host">{{ peer.host }}</span><span class="when" :class="{ bad: peer.errored }">{{ peer.when }}</span></div>
-                    <div class="meter"><i :style="{ width: (peer.pct ?? 0) + '%' }"></i></div>
-                    <span class="pc">{{ peer.pct == null ? '—' : Math.round(peer.pct) + '%' }}</span>
-                  </div>
+        <div class="nc-head">
+          <h2 class="nc-title">Node status</h2>
+          <span class="meta sec-id">
+            <span class="node-mark" v-html="mark" :title="nodeId"></span>
+            <code v-if="nodeShort">{{ nodeShort }}</code>
+            <span class="live-tag">live</span>
+          </span>
+        </div>
+        <p class="nc-summary">This node replicates with <strong>{{ peers.length }} of {{ configuredPeers }} configured peers</strong> — battery at <strong>{{ pctText }}</strong> in <strong>{{ battMode }}</strong> mode, holding <strong>{{ eventsText }}</strong> events and <strong>{{ blobsText }}</strong> blobs.</p>
+        <div class="nc-grid">
+          <div class="nc-peers" id="peers">
+            <div class="nc-label">Peers <span>{{ peers.length }} connected</span></div>
+            <div class="peer-state"><b><i class="peer-dot" :class="peerDotClass" aria-hidden="true"></i>{{ peerStateText }}</b></div>
+            <div v-if="peers.length">
+              <div class="node-list">
+                <div class="node" v-for="peer in peers" :key="peer.url" :title="peer.title">
+                  <span class="dot" :class="peer.errored ? 'bad' : 'live'"></span>
+                  <div><span class="host">{{ peer.host }}</span><span class="when" :class="{ bad: peer.errored }">{{ peer.when }}</span></div>
+                  <span class="pc">{{ peer.pct == null ? '—' : Math.round(peer.pct) + '%' }}</span>
+                  <div class="meter"><i :style="{ width: (peer.pct ?? 0) + '%' }"></i></div>
                 </div>
               </div>
-              <div class="peer-setup" v-else>
-                <span class="peer-state-text"><i class="peer-dot" :class="peerDotClass" aria-hidden="true"></i>{{ peerStateText }}</span>
-                <code class="peer-sync-example">SYNC=https://peer.example.com</code>
-                <a class="peer-docs" href="https://github.com/besoeasy/rabta" target="_blank" rel="noopener noreferrer">Peer docs &nearr;</a>
-              </div>
             </div>
-            <div class="con-foot">
-              <span class="con-foot-item">Eviction <span class="status-pill" :class="evicting ? 'warn' : 'ok'">{{ evicting ? 'pressure' : 'idle' }}</span></span>
-              <span class="con-foot-detail">{{ peerStateDetail }}</span>
+            <div class="peer-setup" v-else>
+              <code class="peer-sync-example">SYNC=https://peer.example.com</code>
+              <a class="peer-docs" href="https://github.com/besoeasy/rabta" target="_blank" rel="noopener noreferrer">Peer docs &nearr;</a>
             </div>
           </div>
+          <div class="nc-side">
+            <div class="nc-batt" :class="{ 'is-warn': batteryWarn }">
+              <div class="nc-batt-head">
+                <span class="nc-label">Sync battery</span>
+                <span class="status-pill" :class="batteryWarn ? 'warn' : 'ok'">{{ battMode }}</span>
+              </div>
+              <div class="nc-batt-row">
+                <b class="nc-pct">{{ pctText }}</b>
+                <span class="con-sub" v-if="batterySub">{{ batterySub }}</span>
+              </div>
+              <div class="con-track" aria-hidden="true"><i :style="{ width: (pct ?? 0) + '%' }"></i></div>
+            </div>
+            <div class="nc-data">
+              <div class="nc-label">Data</div>
+              <div class="nc-row"><span>Events</span><b>{{ eventsText }}<small>{{ eventsSub }}</small></b></div>
+              <div class="nc-row"><span>Blobs</span><b>{{ blobsText }}<small>{{ blobsSub }}</small></b></div>
+            </div>
+          </div>
+        </div>
+        <div class="con-foot">
+          <span class="con-foot-item">Eviction <span class="status-pill" :class="evicting ? 'warn' : 'ok'">{{ evicting ? 'pressure' : 'idle' }}</span></span>
+          <span class="con-foot-detail">{{ peerStateDetail }}</span>
         </div>
       </div>
     </div>
