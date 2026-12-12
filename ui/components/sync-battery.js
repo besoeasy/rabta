@@ -53,7 +53,7 @@ export default {
           <div class="sb-top">
             <b class="sb-pct">{{ pctText }}</b>
             <span class="status-pill" :class="readwrite ? 'ok' : 'warn'">{{ modeNow }}</span>
-            <span class="sb-regen">{{ regenText }} /s</span>
+            <span class="sb-regen">{{ regenText }}</span>
           </div>
           <div class="sb-meter" :class="{ 'is-warn': battery && !readwrite }" aria-hidden="true"><i v-for="n in 20" :key="n" :class="{ on: n <= lit }"></i></div>
           <div class="sb-tiers">

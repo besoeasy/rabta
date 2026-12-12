@@ -382,7 +382,8 @@
   .ev-split .blob{background:var(--blue)}
   .ev-foot{padding-top:10px;border-top:1px solid var(--line2);display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;font-family:var(--mono);font-size:0.5rem;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
   /* sync battery: rail + gauge + tier ledger */
-  .sb-layout{display:grid;grid-template-columns:minmax(190px,250px) 1fr;gap:clamp(24px,4vw,56px);align-items:start}
+  .sb-layout{display:grid;grid-template-columns:1fr minmax(190px,250px);gap:clamp(24px,4vw,56px);align-items:start}
+  .sb-main{order:-1}
   .sb-rail{display:flex;flex-direction:column;align-items:flex-start;gap:12px;min-width:0}
   .sb-title{font-size:0.9375rem;font-weight:500;letter-spacing:0}
   .sb-lede{font-size:0.8125rem;line-height:1.7;color:var(--muted);text-wrap:pretty}
