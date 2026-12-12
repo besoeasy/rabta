@@ -68,7 +68,6 @@
   .hero-online.is-off i{background:var(--amber);box-shadow:0 0 10px rgba(245,166,35,.5)}
   .hero-top-right{display:inline-flex;align-items:center;gap:18px}
   .hero-uptime{font-family:var(--mono);font-size:0.625rem;letter-spacing:.08em;color:var(--muted);font-variant-numeric:tabular-nums}
-  .hero-src{font-family:var(--mono);font-size:0.625rem;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
   .hero-main{flex:1;display:grid;grid-template-columns:1.05fr .95fr;gap:clamp(24px,4vw,56px);align-items:center;padding:clamp(24px,4dvh,48px) 0;min-width:0}
   .hero-brand{min-width:0}
   .hero-brand h1{margin:0}
